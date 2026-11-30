@@ -90,3 +90,8 @@ export function goalClaim(text) {
 export function goalPrefix(t) {
   return `/${t('goal.token')} `
 }
+
+/** The CLIs only parse the English command; the palette inserts the localized token. */
+export function goalWire(text) {
+  return text.replace(/^\/目标(?=\s|$)/, '/goal')
+}

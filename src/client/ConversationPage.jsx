@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconChevronDownOutlineRegular, IconFlatListOutlineRegular, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon } from './SourceIcon.jsx'
@@ -33,7 +33,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, mcp, sidebar } = props
+  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const providers = useAgentProviders(s => s.list)
@@ -52,6 +52,30 @@ export function ConversationPage(props) {
   const scrollRef = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
   const [atTail, setAtTail] = useState(true)
+  const [goalState, setGoalState] = useState(null)
+  const goalVersion = useRef(0)
+  const goalSessionId = session?.id
+  const refreshGoal = useCallback(() => {
+    const version = ++goalVersion.current
+    if (goalSessionId === undefined) { setGoalState(null); return }
+    void goalGet(source, goalSessionId).then(answer => {
+      if (version !== goalVersion.current) return
+      if (answer?.ok) setGoalState(answer.goal ?? null)
+    })
+  }, [goalGet, source, goalSessionId])
+  useEffect(() => { refreshGoal() }, [refreshGoal])
+  const turnStatus = transcript.turn?.status
+  useEffect(() => {
+    if (turnStatus === undefined || !isLive(turnStatus)) refreshGoal()
+  }, [turnStatus, refreshGoal])
+  // A goal is persisted mid-turn and keeps the turn live, so the settle
+  // refresh alone never runs while the goal loop is going.
+  const turnLive = turnStatus !== undefined && isLive(turnStatus)
+  useEffect(() => {
+    if (!turnLive) return
+    const timer = setInterval(refreshGoal, 2500)
+    return () => clearInterval(timer)
+  }, [turnLive, refreshGoal])
   const conversationRef = useRef(null)
   const seatRef = useRef(null)
   const panelRef = useRef(null)
@@ -164,6 +188,8 @@ export function ConversationPage(props) {
       onLaunch={patch => setLaunch(source, patch)}
       onCompact={() => compact(source, session?.id)}
       onGoal={(op, objective) => goal(source, session?.id, op, objective)}
+      onGoalChanged={refreshGoal}
+      goal={goalState}
       onStop={() => { void cancel() }}
       onSend={request => send(source, { sessionId: session?.id, ...request })}
     />

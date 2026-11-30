@@ -72,6 +72,7 @@ export function apply(ctx) {
     closeSession: (provider, sessionId) => controller.closeSession(provider, sessionId),
     compact: (provider, sessionId) => controller.compact(provider, sessionId),
     goal: (provider, sessionId, op, objective) => controller.goal(provider, sessionId, op, objective),
+    goalGet: (provider, sessionId) => controller.goalGet(provider, sessionId),
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),
     clearTasks: () => controller.clearSettledTasks(),
     sidebar: controller.sidebar.actions,

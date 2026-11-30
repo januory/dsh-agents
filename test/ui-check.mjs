@@ -12,7 +12,7 @@ mkdirSync(out, { recursive: true })
 const log = readFileSync(join(out, 'web.log'), 'utf8')
 const url = log.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=\S+/)?.[0]
 if (url === undefined) throw new Error('no startup URL in tmp/web.log')
-const executablePath = join(homedir(), 'Library/Caches/ms-playwright/chromium-1248/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing')
+const executablePath = process.env.PROBE_CHROME_PATH ?? join(homedir(), 'Library/Caches/ms-playwright/chromium-1248/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing')
 const skipTurns = process.env.SKIP_TURNS === '1'
 // Boot the test server with SSH_CONNECTION set: the directory picker then stays
 // in-browser instead of opening an OS chooser on the operator's desktop.
@@ -20,9 +20,10 @@ const skipTurns = process.env.SKIP_TURNS === '1'
 const browser = await chromium.launch({ headless: true, executablePath })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 // A view persisted before the launch options existed must still hydrate.
-await page.addInitScript(() => {
-  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project' }))
-})
+const probeModel = process.env.PROBE_MODEL ?? ''
+await page.addInitScript(model => {
+  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', ...(model === '' ? {} : { launch: { claude: { model } } }) }))
+}, probeModel)
 const errors = []
 let expectUploadFailure = false
 page.on('console', msg => {
@@ -159,6 +160,43 @@ await step('to-bottom-button', async () => {
   await shot('ui-03d-to-bottom')
   await button.click()
   await page.waitForFunction(() => document.querySelector('[class*="dag-toBottom"]') === null, null, { timeout: 5000 })
+})
+
+await step('goal-bar', async () => {
+  const key = 'agent:claude:84dbe929-a36b-452f-94ee-94bfc342cd0a'
+  const group = page.locator('[class*="dag-projectRow"]').filter({ hasText: 'dsh-agents' }).first()
+  if (await group.count() > 0 && await group.getAttribute('aria-expanded') !== 'true') {
+    await group.click()
+    await page.waitForTimeout(300)
+  }
+  const row = page.locator(`[data-row-key="${key}"]`)
+  if (await row.count() === 0) {
+    console.log('skip goal-bar: fixture session is not listed')
+    return
+  }
+  await row.scrollIntoViewIfNeeded()
+  await page.evaluate(k => { document.querySelector(`[data-row-key="${k}"]`).click() }, key)
+  await page.locator('[data-composer-card]').waitFor({ timeout: 15_000 })
+  await page.waitForTimeout(1500)
+  const bar = page.locator('[data-goal-bar]')
+  if (await bar.count() === 0) {
+    console.log('skip goal-bar: fixture session has no active goal')
+    return
+  }
+  const info = await bar.evaluate(el => {
+    const card = document.querySelector('[data-composer-card]')
+    return {
+      text: (el.textContent ?? '').slice(0, 80),
+      objective: (el.querySelector('[class*="objective"]')?.textContent ?? '').trim(),
+      aboveComposer: card !== null && el.getBoundingClientRect().bottom <= card.getBoundingClientRect().top,
+      hasGlyph: el.querySelector('svg') !== null,
+    }
+  })
+  if (!/进行中|Active/.test(info.text)) throw new Error(`goal bar missing the phase label: ${JSON.stringify(info)}`)
+  if (info.objective === '') throw new Error(`goal bar shows no objective: ${JSON.stringify(info)}`)
+  if (!info.aboveComposer) throw new Error(`goal bar is not docked above the composer: ${JSON.stringify(info)}`)
+  if (!info.hasGlyph) throw new Error('goal bar missing the goal glyph')
+  await shot('ui-03e-goal-bar')
 })
 
 await step('top-new-session', async () => {
@@ -521,13 +559,19 @@ if (!skipTurns) await step('palette-commands-claude', async () => {
   if (claim !== '/目标 ' && claim !== '/goal ') throw new Error(`goal claim prefix wrong: ${JSON.stringify(claim)}`)
   await page.keyboard.type('Reply with exactly GOAL_OK')
   await page.keyboard.press('Enter')
-  await page.locator('[class*="dag-userRow"]').filter({ hasText: '/目标' }).first().waitFor({ timeout: 15_000 })
+  await page.locator('[class*="dag-userRow"]').filter({ hasText: '/goal' }).first().waitFor({ timeout: 15_000 })
+  const goalBar = page.locator('[data-goal-bar]')
+  await goalBar.waitFor({ timeout: 20_000 })
+  const goalText = (await goalBar.textContent()) ?? ''
+  if (!/进行中的目标|Ongoing Goal/.test(goalText) || !goalText.includes('GOAL_OK')) throw new Error(`goal bar does not show the live goal: ${JSON.stringify(goalText.slice(0, 120))}`)
+  await shot('ui-06q-goal-live')
   await page.locator('[class*="dag-assistantRow"]').filter({ hasText: 'GOAL_OK' }).first().waitFor({ timeout: 180_000 })
   // The goal loop verifies its stop condition after the reply; the result frame can lag the text.
   await page.waitForFunction(() => document.querySelector('[class*="dag-statusLive"]') === null, null, { timeout: 180_000 })
   await page.locator('[class*="dag-textarea"]').fill('/目标 clear')
   await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.querySelector('[class*="dag-statusLive"]') === null, null, { timeout: 180_000 })
+  await page.waitForFunction(() => document.querySelector('[data-goal-bar]') === null, null, { timeout: 15_000 })
   await shot('ui-06q-claude-goal')
 })
 

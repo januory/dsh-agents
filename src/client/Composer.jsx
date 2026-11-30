@@ -7,9 +7,10 @@ import {
 import { cx } from './cx.js'
 import { holdAttachments, readDraft, takeAttachments, writeDraft } from './drafts.js'
 import { effortLabel, goalStatusLabel, modeDesc, modeLabel } from './labels.js'
-import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, hitKey } from './commands.js'
+import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, goalWire, hitKey } from './commands.js'
 import { CommandPalette } from './CommandPalette.jsx'
 import { ComposerStats } from './ComposerStats.jsx'
+import { GoalBar } from './GoalBar.jsx'
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, uploadImage } from './uploads.js'
 import { WorkspaceSelect } from './WorkspaceSelect.jsx'
 import { AgentChips } from './Tasks.jsx'
@@ -65,7 +66,7 @@ function SendGlyph({ kind }) {
  * left and the model chip plus the round send button right. Both chips carry
  * the CLI's own options; empty means the CLI's own default.
  */
-export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
+export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
   const [text, setText] = useState(() => readDraft(draftKey))
   const [cwd, setCwd] = useState(initialCwd ?? '')
   const [modeOpen, setModeOpen] = useState(false)
@@ -199,9 +200,11 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     return answer
   }
   const runGoal = async claim => {
-    // Codex owns goal RPCs; Claude only interprets the literal command text.
+    // Codex owns goal RPCs; Claude only interprets the literal command text,
+    // which the CLI only accepts in English.
     if (provider?.goal !== true) {
-      sendText(text.trim())
+      const answer = sendText(goalWire(text.trim()))
+      void Promise.resolve(answer).then(() => onGoalChanged?.())
       return
     }
     const answer = await onGoal(claim.op, claim.objective)
@@ -214,6 +217,29 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     if (claim.op === 'set') notify(t('goal.set', { objective: claim.objective }), false)
     else if (claim.op === 'clear') notify(answer?.cleared === false ? t('goal.nothingToClear') : t('goal.cleared'), false)
     else notify(answer?.goal == null ? t('goal.none') : t('goal.current', { status: goalStatusLabel(answer.goal.status, t), objective: answer.goal.objective }), false)
+  }
+  const goalChanged = () => onGoalChanged?.()
+  const goalSet = objective => {
+    if (busy) { notify(t('error.busy')); return Promise.resolve({ ok: false, error: 'busy' }) }
+    if (provider?.goal !== true) {
+      void Promise.resolve(sendText(`/goal ${objective}`)).then(goalChanged)
+      return Promise.resolve({ ok: true })
+    }
+    return Promise.resolve(onGoal('set', objective)).then(answer => {
+      if (answer?.ok !== false) goalChanged()
+      return answer
+    })
+  }
+  const goalClear = () => {
+    if (busy) { notify(t('error.busy')); return Promise.resolve({ ok: false, error: 'busy' }) }
+    if (provider?.goal !== true) {
+      void Promise.resolve(sendText('/goal clear')).then(goalChanged)
+      return Promise.resolve({ ok: true })
+    }
+    return Promise.resolve(onGoal('clear')).then(answer => {
+      if (answer?.ok !== false) goalChanged()
+      return answer
+    })
   }
   const submit = () => {
     if (!canSend) return
@@ -285,6 +311,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
           </div>
         )}
         {disabledReason !== undefined && <div className={css.blocked}>{disabledReason}</div>}
+        <GoalBar t={t} goal={goal} onEdit={goalSet} onClear={goalClear} />
         <div
           className={cx(css.box, dragging && css.boxDrag)}
           data-composer-card

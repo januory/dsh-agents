@@ -77,6 +77,10 @@ export function goalStatusLabel(status, t) {
   return Object.hasOwn(ZH, `goal.status.${status}`) ? t(`goal.status.${status}`) : status
 }
 
+export function goalPhaseLabel(status, t) {
+  return Object.hasOwn(ZH, `goal.phase.${status}`) ? t(`goal.phase.${status}`) : goalStatusLabel(status, t)
+}
+
 export function tokenCount(n) {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`

@@ -36,6 +36,23 @@ function localCommandOf(frame) {
   return text.includes('<local-command-stdout>') ? text : undefined
 }
 
+// The CLI persists a goal as goal_status attachments: the latest one with
+// met=true closed it, otherwise its condition is the active objective.
+function goalOf(records) {
+  let goal
+  for (const record of records) {
+    const attachment = record?.type === 'attachment' ? record.attachment : undefined
+    if (attachment?.type !== 'goal_status' || typeof attachment.condition !== 'string') continue
+    const time = Date.parse(record.timestamp)
+    goal = {
+      objective: attachment.condition,
+      status: attachment.met === true ? 'complete' : 'active',
+      ...(Number.isFinite(time) ? { updatedAt: time } : {}),
+    }
+  }
+  return goal ?? null
+}
+
 function optionKey(options) {
   return `${options?.permissionMode ?? ''}|${options?.model ?? ''}|${options?.effort ?? ''}`
 }
@@ -710,6 +727,10 @@ export function createClaudeProvider(config) {
 
     tasks(id) {
       return tasksOf(id)
+    },
+
+    getGoal(id) {
+      return { goal: goalOf(tailRecords(findPath(id), MAX_TRANSCRIPT_BYTES).records) }
     },
 
     activeBackground() {

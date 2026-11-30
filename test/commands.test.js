@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, hitKey } from '../src/client/commands.js'
+import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, goalWire, hitKey } from '../src/client/commands.js'
 
 const LABELS = { 'palette.file': '文件', 'palette.goal': '目标', 'palette.plan': '计划', 'palette.compact': '压缩' }
 const t = key => LABELS[key] ?? key
@@ -57,4 +57,11 @@ test('goalClaim mirrors the show/clear/set grammar', () => {
   assert.equal(goalClaim('before /goal x'), null)
   assert.equal(goalClaim('/goalie x'), null)
   assert.equal(goalPrefix(key => (key === 'goal.token' ? '目标' : key)), '/目标 ')
+})
+
+test('goalWire translates the localized command the CLIs reject', () => {
+  assert.equal(goalWire('/目标 修复问题'), '/goal 修复问题')
+  assert.equal(goalWire('/目标 clear'), '/goal clear')
+  assert.equal(goalWire('/goal 修复问题'), '/goal 修复问题')
+  assert.equal(goalWire('/目标性工作'), '/目标性工作')
 })
