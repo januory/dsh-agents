@@ -266,18 +266,12 @@
 
 .rowActions {
   flex: none;
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 12px;
-  margin-left: 1px;
-}
-
-.projectRow:focus-within .rowActions {
-  display: inline-flex;
-}
-
-.projectRow:focus-within .rowResting {
-  display: none;
+  /* The icon button's -4px outline eats into this gap; dsh's row gap (8px)
+     keeps it clear of the time label. */
+  margin-left: 8px;
 }
 
 .rowActions .iconButton {
@@ -388,18 +382,20 @@
     display: none;
   }
 
-  .sessionRow:hover .rowActions,
-  .sessionRow.menuOpen .rowActions,
-  .projectRow:hover .rowActions,
-  .projectRow.menuOpen .rowActions {
-    display: inline-flex;
+  /* dsh SessionPanel: the actions column always holds its space; only a
+     hover-capable pointer hides it, so touch rows keep the menu tappable. */
+  .sessionRow .rowActions,
+  .projectRow .rowActions {
+    opacity: 0;
   }
 
-  .sessionRow:hover .rowResting,
-  .sessionRow.menuOpen .rowResting,
-  .projectRow:hover .rowResting,
-  .projectRow.menuOpen .rowResting {
-    display: none;
+  .sessionRow:hover .rowActions,
+  .sessionRow:focus-within .rowActions,
+  .sessionRow.menuOpen .rowActions,
+  .projectRow:hover .rowActions,
+  .projectRow:focus-within .rowActions,
+  .projectRow.menuOpen .rowActions {
+    opacity: 1;
   }
 
   .iconButton:hover:not(:disabled),

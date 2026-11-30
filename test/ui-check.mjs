@@ -976,6 +976,43 @@ await step('close-session-menu', async () => {
   await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, null, { timeout: 5000 })
 })
 
+await step('session-menu-touch', async () => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 700 }, hasTouch: true })
+  const touch = await context.newPage()
+  await touch.addInitScript(() => {
+    localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'claude', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project' }))
+  })
+  try {
+    await touch.goto(url, { waitUntil: 'domcontentloaded' })
+    await touch.locator('[data-sidebar-opener]').waitFor({ timeout: 60_000 })
+    await touch.waitForTimeout(1500)
+    for (let i = 0; i < 3; i++) {
+      if (await touch.locator('[role="dialog"][aria-modal="true"]').count() === 0) break
+      await touch.keyboard.press('Escape')
+      await touch.waitForTimeout(400)
+    }
+    if (!await touch.evaluate(() => matchMedia('(hover: none)').matches)) throw new Error('touch context did not report hover: none')
+    const row = touch.locator('[data-row-key^="agent:claude:"]').first()
+    for (let i = 0; i < 4; i++) {
+      if (await row.isVisible().catch(() => false)) break
+      await touch.locator('[data-sidebar-opener]').click().catch(() => {})
+      await touch.waitForTimeout(700)
+    }
+    await row.waitFor({ state: 'visible', timeout: 15_000 })
+    const menuButton = row.locator('button[aria-haspopup="menu"]')
+    const state = await menuButton.evaluate(el => {
+      const actions = el.closest('[class*="rowActions"]')
+      return { opacity: getComputedStyle(actions).opacity, display: getComputedStyle(actions).display, box: el.getBoundingClientRect().width }
+    })
+    if (state.display === 'none' || state.opacity !== '1' || state.box === 0) throw new Error(`session row menu not tappable on touch: ${JSON.stringify(state)}`)
+    await menuButton.tap()
+    await touch.getByRole('menuitem', { name: /^(关闭进程|Close process)$/ }).waitFor({ timeout: 5000 })
+    await touch.screenshot({ path: join(out, 'ui-10h-session-menu-touch.png') })
+  } finally {
+    await context.close()
+  }
+})
+
 await step('switch-codex', async () => {
   await pickWorkspace('Codex 工作区|Codex workspace')
   await page.waitForTimeout(2500)
