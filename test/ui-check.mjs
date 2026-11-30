@@ -147,6 +147,20 @@ await step('expand-tool', async () => {
   }
 })
 
+await step('to-bottom-button', async () => {
+  await page.locator('[data-row-key^="agent:claude:"]').first().click()
+  await page.locator('[class*="dag-transcript"]').waitFor({ timeout: 30_000 })
+  const body = page.locator('[class*="dag-body-"]').first()
+  await body.evaluate(el => { el.scrollTop = Math.max(0, el.scrollHeight / 2) })
+  const button = page.locator('[class*="dag-toBottom"]')
+  await button.waitFor({ timeout: 10_000 })
+  const geo = await button.evaluate(el => { const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) } })
+  if (geo.w !== 34 || geo.h !== 34) throw new Error(`scroll-to-bottom control is not the 34px circle: ${JSON.stringify(geo)}`)
+  await shot('ui-03d-to-bottom')
+  await button.click()
+  await page.waitForFunction(() => document.querySelector('[class*="dag-toBottom"]') === null, null, { timeout: 5000 })
+})
+
 await step('top-new-session', async () => {
   if (await page.locator('[class*="dag-blank"]').count() !== 0) throw new Error('the blank new-session row is still rendered')
   await page.locator('[data-slot="sidebar.session.action"] button[aria-label="新建会话"], [data-slot="sidebar.session.action"] button[aria-label="New session"]').first().click()

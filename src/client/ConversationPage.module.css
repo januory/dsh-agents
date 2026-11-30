@@ -234,6 +234,8 @@
   position: sticky;
   bottom: 16px;
   align-self: flex-end;
+  /* A flex item in the column scrollport would shrink to the icon's height. */
+  flex: none;
   margin-right: max(calc(var(--dag-composer-side-clearance, 16px) + 16px), calc((100% - var(--dag-content-width, 880px)) / 2));
   display: flex;
   align-items: center;
@@ -244,6 +246,8 @@
   padding: 0;
   border: 0;
   border-radius: 100px;
+  corner-shape: round;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-button-floating-fill);
   box-shadow: var(--dsw-elevation-panel);
