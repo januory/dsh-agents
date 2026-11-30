@@ -237,8 +237,21 @@ export function createClaudeProvider(config) {
     let disk
     try { disk = diskTasks(id) } catch { disk = [] }
     const merged = collapseTasks(mergeTasks(disk, live))
-    if (entry === undefined && liveSessions().get(id) === undefined) {
+    const external = entry === undefined ? liveSessions().get(id) : undefined
+    if (entry === undefined && external === undefined) {
       for (const task of merged) if (task.status === 'running') task.status = 'interrupted'
+    }
+    // Background shells belong to the CLI process that launched them: a task
+    // older than the process now holding the session was orphaned by a restart
+    // and will never report back.
+    const ownerStart = entry?.startedAt ?? external?.startedAt
+    if (ownerStart !== undefined) {
+      for (const task of merged) {
+        if (task.status !== 'running' || task.startedAt === undefined) continue
+        if (task.startedAt >= ownerStart - 1000) continue
+        task.status = 'interrupted'
+        task.finishedAt ??= ownerStart
+      }
     }
     for (const task of merged) if (task.status === 'running') settleFromOutput(task)
     return merged.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
@@ -411,7 +424,7 @@ export function createClaudeProvider(config) {
   }
 
   function spawnEntry(request, command, args, key) {
-    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, current: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
+    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
     const respond = (requestId, response) => {
       entry.child.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`)
     }
