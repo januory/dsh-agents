@@ -78,6 +78,17 @@ rl.on('line', line => {
         }, 400)
         return
       }
+      if (text === 'HANG') {
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        const item = { type: 'commandExecution', id: 'hang1', command: 'sleep 999', source: 'unifiedExecStartup', status: 'inProgress', processId: 'ph' }
+        thread.items.push({ type: 'userMessage', id: 'uh', content: params.input }, item)
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId } })
+          notify('item/started', { threadId: thread.id, item })
+        }, 20)
+        return
+      }
       const answer = `echo:${text}`
       const turnId = `turn-${randomUUID().slice(0, 8)}`
       const itemId = `msg-${randomUUID().slice(0, 8)}`
@@ -118,6 +129,10 @@ rl.on('line', line => {
         notify('item/completed', { threadId: params.threadId, item: { type: 'contextCompaction', id: 'c1' } })
         notify('turn/completed', { threadId: params.threadId, turn: { id: 't-compact', status: 'completed' } })
       }, 50)
+      return
+    case 'turn/interrupt':
+      reply(id, {})
+      notify('turn/completed', { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } })
       return
     case 'thread/unsubscribe':
       reply(id, {})

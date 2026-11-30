@@ -668,6 +668,19 @@ export class AgentCliController {
     return this.call('stopTask', state.provider, state.session.id, taskId)
   }
 
+  async closeSession(provider, sessionId) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    const answer = await this.call('closeSession', provider, sessionId)
+    if (this.disposed) return answer
+    if (!answer.ok) {
+      this.transcript.update(d => { d.error = answer.error })
+      return answer
+    }
+    void this.refreshTasks()
+    void this.refreshActive(provider)
+    return answer
+  }
+
   #stopPolling() {
     if (this.pollTimer !== undefined) clearTimeout(this.pollTimer)
     this.pollTimer = undefined

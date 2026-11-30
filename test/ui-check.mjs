@@ -966,6 +966,16 @@ if (!skipTurns) await step('edit-diff', async () => {
   await shot('ui-06p-edit-diff')
 })
 
+await step('close-session-menu', async () => {
+  const row = page.locator('[data-row-key^="agent:claude:"]').first()
+  await row.waitFor({ timeout: 15_000 })
+  await row.locator('button[aria-haspopup="menu"]').click()
+  await page.getByRole('menuitem', { name: /^(关闭进程|Close process)$/ }).waitFor({ timeout: 5000 })
+  await shot('ui-06q-close-menu')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, null, { timeout: 5000 })
+})
+
 await step('switch-codex', async () => {
   await pickWorkspace('Codex 工作区|Codex workspace')
   await page.waitForTimeout(2500)

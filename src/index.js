@@ -172,6 +172,15 @@ export function apply(ctx, config) {
         return failure(error)
       }
     },
+    async closeSession(providerId, sessionId) {
+      try {
+        const provider = registry.get(providerId)
+        if (provider.closeSession === undefined) throw new Error(`agent-cli: ${providerId} cannot close sessions`)
+        return { ok: true, ...(await provider.closeSession(sessionId)) }
+      } catch (error) {
+        return failure(error)
+      }
+    },
     async compactSession(providerId, sessionId) {
       try {
         const provider = registry.get(providerId)

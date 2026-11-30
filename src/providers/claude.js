@@ -855,6 +855,17 @@ export function createClaudeProvider(config) {
       }
     },
 
+    closeSession(id) {
+      const entry = entryFor(id)
+      if (entry === undefined) return { closed: false }
+      const turn = entry.current
+      if (turn !== undefined && !turn.settled) settleTurn(entry, { status: 'cancelled' })
+      entry.child.endInput()
+      entry.child.kill()
+      dropEntry(entry)
+      return { closed: true }
+    },
+
     dispose() {
       for (const entry of [...children.values(), ...(pendingEntry === undefined ? [] : [pendingEntry])]) {
         entry.child.endInput()

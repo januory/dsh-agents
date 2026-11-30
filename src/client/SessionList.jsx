@@ -171,7 +171,7 @@ function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, o
  */
 export function SessionList(props) {
   const { wide, expandSidebar, useSectionScroller, t } = props
-  const { useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, addWorkspace, removeWorkspace, directoryFlowOccupant } = props
+  const { useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, directoryFlowOccupant } = props
   const view = useAgentView(s => s)
   const source = view.source
   const providers = useAgentProviders(s => s)
@@ -231,6 +231,7 @@ export function SessionList(props) {
   const menuItems = menu === null ? [] : menu.kind === 'session' ? [
     { id: 'rename', label: t('row.rename') },
     { id: 'hide', label: menu.row.hidden ? t('row.unhide') : t('row.hide'), icon: menu.row.hidden ? <IconEyeOutlineMedium size={14} /> : <IconEyeOffOutlineMedium size={14} /> },
+    { id: 'closeProcess', label: t('row.closeProcess'), icon: <IconCloseOutlineMedium size={14} /> },
     { type: 'separator', id: 'sep' },
     { id: 'copyId', label: t('row.copyId') },
     ...(menu.row.cwd ? [{ id: 'copyPath', label: t('row.copyPath') }] : []),
@@ -444,6 +445,7 @@ export function SessionList(props) {
             setRenameText(row.title || '')
             setRenameError(null)
           } else if (id === 'hide') void hide(row.provider, row.id, !row.hidden)
+          else if (id === 'closeProcess') void closeSession(row.provider, row.id)
           else if (id === 'copyId') void writeClipboard(row.id)
           else if (id === 'copyPath') void writeClipboard(row.cwd ?? '')
         }}

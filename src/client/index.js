@@ -69,6 +69,7 @@ export function apply(ctx) {
     answerQuestion: (requestId, answers) => controller.answerQuestion(requestId, answers),
     loadTaskOutput: taskId => controller.loadTaskOutput(taskId),
     stopTask: taskId => controller.stopTask(taskId),
+    closeSession: (provider, sessionId) => controller.closeSession(provider, sessionId),
     compact: (provider, sessionId) => controller.compact(provider, sessionId),
     goal: (provider, sessionId, op, objective) => controller.goal(provider, sessionId, op, objective),
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),

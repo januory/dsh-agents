@@ -38,6 +38,7 @@ export function createCodexProvider(config) {
   let client
   let starting
   const routers = new Map()
+  const turnIds = new Map()
   const threadUsage = new Map()
   const threadTasks = new Map()
   const processItems = new Map()
@@ -236,6 +237,7 @@ export function createCodexProvider(config) {
     const finish = result => {
       if (settled) return
       settled = true
+      turnIds.delete(threadId)
       routers.delete(threadId)
       sink.finish(result)
       void rpc.request('thread/unsubscribe', { threadId }).catch(() => {})
@@ -245,6 +247,7 @@ export function createCodexProvider(config) {
       askQuestion: async () => ({ answers: {} }),
       appendOutput: () => {},
       fail: reason => finish({ status: 'error', error: reason }),
+      close: () => finish({ status: 'cancelled' }),
       onNotification(method, params) {
         if (params.threadId !== threadId) return
         switch (method) {
@@ -277,6 +280,7 @@ export function createCodexProvider(config) {
     try {
       const response = await start(rpc)
       turnId = response?.turn?.id
+      if (turnId !== undefined) turnIds.set(threadId, turnId)
     } catch (error) {
       finish({ status: 'error', error: messageOf(error) })
       throw error
@@ -411,6 +415,7 @@ export function createCodexProvider(config) {
       const finish = result => {
         if (settled) return
         settled = true
+        turnIds.delete(threadId)
         for (const pending of approvals.values()) pending.resolve({ decision: 'cancel' })
         approvals.clear()
         for (const pending of questions.values()) pending.resolve({ answers: {} })
@@ -467,11 +472,15 @@ export function createCodexProvider(config) {
         fail(reason) {
           finish({ status: 'error', error: reason })
         },
+        close() {
+          finish({ status: 'cancelled' })
+        },
         onNotification(method, params) {
           const ts = params.startedAtMs ?? params.completedAtMs ?? Date.now()
           switch (method) {
             case 'turn/started':
               turnId ??= params.turn?.id
+              if (turnId !== undefined) turnIds.set(threadId, turnId)
               return
             case 'item/started':
               put(params.item, false, ts)
@@ -530,6 +539,7 @@ export function createCodexProvider(config) {
         // app-server streams no reasoning summaries unless a turn asks; display-only override.
         const response = await rpc.request('turn/start', { threadId, input: userInput(request), clientUserMessageId: `${turnKey}:user`, effort: request.options?.effort || null, summary: 'auto' }, { timeoutMs: 60_000 })
         turnId = response.turn?.id
+        if (turnId !== undefined) turnIds.set(threadId, turnId)
       } catch (error) {
         finish({ status: 'error', error: messageOf(error) })
         throw error
@@ -608,6 +618,30 @@ export function createCodexProvider(config) {
     mcpToggle() { throw unsupportedMcp() },
     mcpAdd() { throw unsupportedMcp() },
     mcpRemove() { throw unsupportedMcp() },
+
+    async closeSession(sessionId) {
+      const rpc = client
+      const router = routers.get(sessionId)
+      let closed = false
+      if (router !== undefined) {
+        const turnId = turnIds.get(sessionId)
+        if (rpc !== undefined && turnId !== undefined) await rpc.request('turn/interrupt', { threadId: sessionId, turnId }).catch(() => {})
+        router.close()
+        closed = true
+      }
+      if (rpc !== undefined && !rpc.closed) {
+        await rpc.request('thread/unsubscribe', { threadId: sessionId }).catch(() => {})
+        ownThreads.delete(sessionId)
+        // One shared app-server serves every thread; close the process only
+        // when no other session still needs it.
+        if (routers.size === 0 && turnIds.size === 0) {
+          rpc.close()
+          if (client === rpc) client = undefined
+          closed = true
+        }
+      }
+      return { closed }
+    },
 
     dispose() {
       for (const router of routers.values()) router.fail('codex: provider unloaded')
