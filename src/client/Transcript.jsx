@@ -38,7 +38,11 @@ function toolSummary(event) {
   const input = event.input ?? {}
   const kind = toolKind(event.name)
   if (kind === 'bash') return typeof input.command === 'string' ? input.command : event.name
-  if (kind === 'read' || kind === 'edit') return basename(input.file_path ?? input.path ?? input.filePath ?? '') || event.name
+  if (kind === 'read' || kind === 'edit') {
+    const change = Array.isArray(event.structured?.changes) ? event.structured.changes[0] : undefined
+    const raw = Array.isArray(input.changes) ? input.changes[0] : undefined
+    return basename(input.file_path ?? input.path ?? input.filePath ?? change?.path ?? raw?.path ?? '') || event.name
+  }
   if (kind === 'search') return String(input.pattern ?? input.query ?? input.path ?? event.name)
   if (kind === 'web') return String(input.url ?? input.query ?? event.name)
   if (event.name === 'TodoWrite') return 'Todo'
@@ -63,7 +67,15 @@ function diffTextOf(event) {
   if (Array.isArray(structured.changes)) {
     return structured.changes.map(change => {
       const diff = change.diff ?? ''
-      return diff.startsWith('---') ? diff : `--- a/${change.path}\n+++ b/${change.path}\n${diff}`
+      if (diff.startsWith('---') || diff.includes('@@')) {
+        return diff.startsWith('---') ? diff : `--- a/${change.path}\n+++ b/${change.path}\n${diff}`
+      }
+      const type = typeof change.kind === 'string' ? change.kind : change.kind?.type
+      const body = diff === '' ? '' : diff.endsWith('\n') ? diff.slice(0, -1) : diff
+      const lines = body === '' ? [] : body.split('\n')
+      if (type === 'add') return `--- /dev/null\n+++ b/${change.path}${lines.length === 0 ? '' : `\n${lines.map(line => `+${line}`).join('\n')}`}`
+      if (type === 'delete') return `--- a/${change.path}\n+++ /dev/null${lines.length === 0 ? '' : `\n${lines.map(line => `-${line}`).join('\n')}`}`
+      return `--- a/${change.path}\n+++ b/${change.path}\n${diff}`
     }).join('\n')
   }
   if (typeof input.old_string === 'string' && typeof input.new_string === 'string') {

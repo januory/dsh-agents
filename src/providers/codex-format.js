@@ -158,7 +158,7 @@ export function codexItemToEvent(item, ts, done) {
         name: 'Edit',
         input: { changes: (item.changes ?? []).map(change => ({ path: change.path, kind: change.kind })) },
         structured: { changes: item.changes ?? [] },
-        output: (item.changes ?? []).map(change => `${change.kind} ${change.path}`).join('\n'),
+        output: (item.changes ?? []).map(change => `${typeof change.kind === 'string' ? change.kind : change.kind?.type ?? 'change'} ${change.path}`).join('\n'),
         status: done ? toolStatus(item.status) : 'running',
         isError: item.status === 'failed' || item.status === 'declined',
       }
