@@ -21,9 +21,11 @@ const browser = await chromium.launch({ headless: true, executablePath })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 // A view persisted before the launch options existed must still hydrate.
 const probeModel = process.env.PROBE_MODEL ?? ''
-await page.addInitScript(model => {
-  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', ...(model === '' ? {} : { launch: { claude: { model } } }) }))
-}, probeModel)
+// Codex probe turns are paid for by the account; keep them on the cheap default.
+const probeCodexModel = process.env.PROBE_CODEX_MODEL ?? 'gpt-6-luna'
+await page.addInitScript(([model, codexModel]) => {
+  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: { ...(model === '' ? {} : { claude: { model } }), ...(codexModel === '' ? {} : { codex: { model: codexModel } }) } }))
+}, [probeModel, probeCodexModel])
 const errors = []
 let expectUploadFailure = false
 page.on('console', msg => {
@@ -1102,6 +1104,7 @@ if (!skipTurns) await step('codex-steer', async () => {
   await page.waitForTimeout(400)
   const area = page.locator('[class*="dag-textarea"]')
   await area.waitFor({ timeout: 30_000 })
+  await page.waitForFunction(() => /GPT-6-Luna/i.test(document.querySelector('button[aria-label="模型"], button[aria-label="Model"]')?.textContent ?? ''), null, { timeout: 20_000 })
   await area.fill('Think carefully and write a 150-word story about a lighthouse. End your reply with exactly FIRST.')
   await page.locator('button[aria-label="Send"], button[aria-label="发送"]').click()
   await page.locator('[class*="dag-statusLive"]').waitFor({ timeout: 60_000 })
@@ -1128,6 +1131,7 @@ if (!skipTurns) await step('palette-commands-codex', async () => {
   await page.locator('button[aria-label="选择工作区"], button[aria-label="Choose workspace"]').click()
   await page.locator('[role="menu"] [role="menuitem"], [role="menu"] button').filter({ hasText: 'smoke-codex' }).first().click()
   await page.waitForTimeout(400)
+  await page.waitForFunction(() => /GPT-6-Luna/i.test(document.querySelector('button[aria-label="模型"], button[aria-label="Model"]')?.textContent ?? ''), null, { timeout: 20_000 })
   // A thread-scoped command before the first message must explain the wait, not vanish.
   await page.locator('[class*="dag-textarea"]').fill('/compact')
   await page.keyboard.press('Enter')
