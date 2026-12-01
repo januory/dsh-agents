@@ -412,7 +412,7 @@ export function createCodexProvider(config) {
       const base = (thread.createdAt ?? 0) * 1000
       const events = []
       for (const item of entries) {
-        const event = codexItemToEvent(item, base, true)
+        const event = codexItemToEvent(item, item.startedAtMs ?? item.completedAtMs ?? base, true)
         if (event !== undefined) events.push(event)
       }
       const counted = threadUsage.get(id) ?? diskUsage(id)

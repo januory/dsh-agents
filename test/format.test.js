@@ -134,6 +134,7 @@ test('claude thinking streams live under one id and finalizes done', () => {
 
 test('codex items map to the normalized model', () => {
   assert.deepEqual(codexItemToEvent({ type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hi' }] }, 1, true), { id: 'u', type: 'user', ts: 1, text: 'hi' })
+  assert.equal(codexItemToEvent({ type: 'userMessage', id: 'u', clientId: 'turn1:user', content: [{ type: 'text', text: 'hi' }] }, 1, true).id, 'turn1:user')
   assert.equal(codexItemToEvent({ type: 'agentMessage', id: 'a', text: 'yo', phase: null }, 1, false).done, false)
   assert.equal(codexItemToEvent({ type: 'reasoning', id: 'r', summary: ['s'], content: ['c'] }, 1, true).text, 's\n\nc')
   const cmd = codexItemToEvent({ type: 'commandExecution', id: 'c', command: 'ls', cwd: '/p', status: 'completed', aggregatedOutput: 'x', exitCode: 0, durationMs: 5 }, 1, true)

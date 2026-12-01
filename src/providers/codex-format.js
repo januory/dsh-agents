@@ -129,7 +129,9 @@ export function codexItemToEvent(item, ts, done) {
       const text = textOf(parts)
       const imageCount = (item.content ?? []).filter(entry => entry.type === 'image' || entry.type === 'input_image' || entry.type === 'localImage').length
       if (text.trim() === '' && imageCount === 0) return undefined
-      return { id, type: 'user', ts, text, ...(imageCount > 0 ? { imageCount } : {}) }
+      // The turn's own echo in the live buffer uses the clientUserMessageId;
+      // matching it here lets a reopen mid-turn merge instead of duplicate it.
+      return { id: item.clientId ?? id, type: 'user', ts, text, ...(imageCount > 0 ? { imageCount } : {}) }
     }
     case 'agentMessage':
       return { id, type: 'assistant', ts, text: item.text ?? '', done, commentary: item.phase === 'commentary' }
