@@ -1,3 +1,12 @@
+/* A registered length freezes the 64% axis at the element that declares it;
+   an unregistered clamp keeps its cqw unit and re-resolves against whichever
+   query container the consumer sits in (the transcript's padded view). */
+@property --dag-content-width {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 880px;
+}
+
 /* dsh's frame: the main column plus a right sidebar track that animates
    open/closed and spans the full height beside the header. Collapsed the track
    is zero, so the layout is the bare column. */
@@ -58,8 +67,6 @@
   min-width: 0;
   min-height: 0;
   container-type: inline-size;
-  --dag-content-width: clamp(680px, calc(100cqw * 0.64), 880px);
-  --dag-composer-card-max: calc(var(--dag-content-width) + 32px);
   --dag-composer-side-clearance: 16px;
 }
 
@@ -227,6 +234,9 @@
   flex-direction: column;
   margin-right: 2px;
   scrollbar-gutter: stable;
+  /* cqw resolves against the conversation column, not this scrollport. */
+  --dag-content-width: clamp(680px, calc(100cqw * 0.64), 880px);
+  --dag-composer-card-max: calc(var(--dag-content-width) + 32px);
 }
 
 /* dsh ChatView toBottom: floating return-to-tail control, hidden at the tail. */
@@ -278,6 +288,8 @@
 .composerSeat {
   position: sticky;
   bottom: 0;
+  --dag-content-width: clamp(680px, calc(100cqw * 0.64), 880px);
+  --dag-composer-card-max: calc(var(--dag-content-width) + 32px);
   z-index: 9;
   flex: none;
   display: flex;
