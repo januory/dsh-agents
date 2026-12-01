@@ -16,6 +16,73 @@ const ITEMS_PAGE = 500
 const ITEMS_MAX_PAGES = 8
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer']
 
+// Codex's TUI owns its slash commands; the app-server transport never parses
+// them. Keep the full client-side catalog so every command is answered.
+const COMMANDS = [
+  ['model', 'choose what model and reasoning effort to use'],
+  ['presets', 'run or save reusable prompts and slash commands'],
+  ['daybreak', 'turn Daybreak on or off'],
+  ['ide', 'include current selection, open files, and other context from your IDE'],
+  ['permissions', 'choose what Codex is allowed to do'],
+  ['keymap', 'remap TUI shortcuts'],
+  ['vim', 'toggle Vim mode for the composer'],
+  ['setup-default-sandbox', 'set up elevated agent sandbox'],
+  ['experimental', 'toggle experimental features'],
+  ['approve', 'approve one retry of a recent auto-review denial'],
+  ['memories', 'configure memory use and generation'],
+  ['skills', 'use skills to improve how Codex performs specific tasks'],
+  ['import', 'import setup, this project, and recent chats from Claude Code'],
+  ['hooks', 'view and manage lifecycle hooks'],
+  ['review', 'review my current changes and find issues'],
+  ['rename', 'rename the current thread'],
+  ['new', 'start a new chat during a conversation'],
+  ['archive', 'archive this session'],
+  ['delete', 'permanently delete this session'],
+  ['resume', 'resume a saved chat'],
+  ['fork', 'fork the current chat'],
+  ['worktree', 'start or continue a conversation in a new worktree'],
+  ['app', 'continue this session in the Desktop app'],
+  ['init', 'create an AGENTS.md file with instructions for Codex'],
+  ['compact', 'summarize conversation to prevent hitting the context limit'],
+  ['config', 'configure Codex preferences'],
+  ['recap', 'summarize the current conversation now'],
+  ['plan', 'switch to Plan mode'],
+  ['voice', 'start or stop voice; use /voice settings to choose a voice'],
+  ['goal', 'set or view the goal for a long-running task'],
+  ['agents', 'open the agent command center'],
+  ['side', 'start a side conversation'],
+  ['btw', 'start a side conversation'],
+  ['copy', 'copy the last response or part of it'],
+  ['export', 'export the conversation as markdown'],
+  ['raw', 'toggle raw scrollback mode for copy-friendly terminal selection'],
+  ['tui', 'choose the TUI mode for the next launch'],
+  ['diff', 'show git diff (including untracked files)'],
+  ['mention', 'mention a file'],
+  ['status', 'show current session configuration and token usage'],
+  ['daemon', 'manage the local background server'],
+  ['rc', 'manage remote control for the local background server'],
+  ['warnings', 'view retained warnings and diagnostic details'],
+  ['cd', 'change the current working directory'],
+  ['pwd', 'show the current working directory'],
+  ['usage', 'view account usage or use a usage limit reset'],
+  ['debug-config', 'show config layers and requirement sources for debugging'],
+  ['title', 'configure which items appear in the terminal title'],
+  ['statusline', 'configure which items appear in the status line'],
+  ['theme', 'choose a syntax highlighting theme'],
+  ['pets', 'choose or hide the terminal pet'],
+  ['mcp', 'list MCP tools'],
+  ['apps', 'manage apps'],
+  ['plugins', 'browse plugins'],
+  ['logout', 'log out of Codex'],
+  ['quit', 'exit Codex'],
+  ['exit', 'exit Codex'],
+  ['feedback', 'send logs to maintainers or save a ZIP'],
+  ['ps', 'list background terminals'],
+  ['stop', 'stop all background terminals'],
+  ['clear', 'clear the terminal and start a new chat'],
+  ['subagents', "switch between this session's subagents"],
+].map(([name, description]) => ({ name, description }))
+
 function launchParams(options) {
   const params = {}
   if (options?.permissionMode) params.approvalPolicy = options.permissionMode
@@ -44,17 +111,18 @@ export function createCodexProvider(config) {
   const processItems = new Map()
   const ownThreads = new Set()
 
-  // Reopened threads have no live token report; the rollout's last token_count carries the same buckets.
-  function diskUsage(id) {
+  function rolloutFile(id) {
     const root = join(home ?? join(homedir(), '.codex'), 'sessions')
     if (!existsSync(root)) return undefined
-    let file
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(`-${id}.jsonl`)) {
-        file = join(entry.parentPath ?? entry.path, entry.name)
-        break
-      }
+      if (entry.isFile() && entry.name.endsWith(`-${id}.jsonl`)) return join(entry.parentPath ?? entry.path, entry.name)
     }
+    return undefined
+  }
+
+  // Reopened threads have no live token report; the rollout's last token_count carries the same buckets.
+  function diskUsage(id) {
+    const file = rolloutFile(id)
     if (file === undefined) return undefined
     let info
     for (const line of tailText(file, 256 * 1024).text.split('\n')) {
@@ -298,7 +366,7 @@ export function createCodexProvider(config) {
     id: 'codex',
     label: 'Codex',
     permissionModes: PERMISSION_MODES,
-    commands: ['goal', 'compact'],
+    commands: ['goal', 'compact', 'rename', 'model', 'permissions', 'status'],
 
     async detect() {
       const command = resolveCommand(commandName)
@@ -537,7 +605,7 @@ export function createCodexProvider(config) {
       let steerCount = 0
       try {
         // app-server streams no reasoning summaries unless a turn asks; display-only override.
-        const response = await rpc.request('turn/start', { threadId, input: userInput(request), clientUserMessageId: `${turnKey}:user`, effort: request.options?.effort || null, summary: 'auto' }, { timeoutMs: 60_000 })
+        const response = await rpc.request('turn/start', { threadId, input: userInput(request), clientUserMessageId: `${turnKey}:user`, effort: request.options?.effort || null, cwd: request.cwd, summary: 'auto' }, { timeoutMs: 60_000 })
         turnId = response.turn?.id
         if (turnId !== undefined) turnIds.set(threadId, turnId)
       } catch (error) {
@@ -583,6 +651,85 @@ export function createCodexProvider(config) {
 
     compact(sessionId, sink) {
       return commandTurn(sessionId, sink, rpc => rpc.request('thread/compact/start', { threadId: sessionId }, { timeoutMs: 60_000 }))
+    },
+
+    review(sessionId, target, sink) {
+      return commandTurn(sessionId, sink, rpc => rpc.request('review/start', { threadId: sessionId, target }, { timeoutMs: 60_000 }))
+    },
+
+    async listCommands() {
+      return COMMANDS
+    },
+
+    async forkThread(sessionId) {
+      const rpc = await ensure()
+      const response = await rpc.request('thread/fork', { threadId: sessionId, excludeTurns: true }, { timeoutMs: 60_000 })
+      return { id: response.thread.id, cwd: response.cwd, model: response.model }
+    },
+
+    async archiveThread(sessionId) {
+      const rpc = await ensure()
+      await rpc.request('thread/archive', { threadId: sessionId })
+      ownThreads.delete(sessionId)
+      return { archived: true }
+    },
+
+    async deleteThread(sessionId) {
+      const rpc = await ensure()
+      await rpc.request('thread/delete', { threadId: sessionId })
+      ownThreads.delete(sessionId)
+      threadTasks.delete(sessionId)
+      threadUsage.delete(sessionId)
+      return { deleted: true }
+    },
+
+    async unarchiveThread(sessionId) {
+      const rpc = await ensure()
+      await rpc.request('thread/unarchive', { threadId: sessionId })
+      return { unarchived: true }
+    },
+
+    async listSkills(sessionId, cwd) {
+      const rpc = await ensure()
+      const response = await rpc.request('skills/list', { cwds: [cwd] })
+      return (response.data ?? []).flatMap(entry => entry.skills ?? [])
+        .filter(skill => skill.enabled !== false)
+        .map(skill => ({ name: skill.name, description: skill.description ?? '' }))
+    },
+
+    async listApps(sessionId) {
+      const rpc = await ensure()
+      const response = await rpc.request('app/list', { threadId: sessionId, limit: 100 })
+      return (response.data ?? []).map(app => ({ name: app.name, description: app.description ?? '' }))
+    },
+
+    async listPlugins(sessionId, cwd) {
+      const rpc = await ensure()
+      const response = await rpc.request('plugin/list', { cwds: [cwd] })
+      return (response.marketplaces ?? []).flatMap(market => market.plugins ?? [])
+        .filter(plugin => plugin.installed === true)
+        .map(plugin => ({ name: plugin.interface?.displayName ?? plugin.name ?? plugin.id, description: plugin.interface?.shortDescription ?? '' }))
+    },
+
+    async readConfig(sessionId, cwd) {
+      const rpc = await ensure()
+      const response = await rpc.request('config/read', { cwd, includeLayers: false })
+      return response.config ?? {}
+    },
+
+    async accountUsage(sessionId) {
+      const rpc = await ensure()
+      return rpc.request('account/usage/read', { threadId: sessionId })
+    },
+
+    async logout() {
+      const rpc = await ensure()
+      await rpc.request('account/logout', null)
+      return { loggedOut: true }
+    },
+
+    rolloutPath(sessionId) {
+      return rolloutFile(sessionId) ?? null
     },
 
     setGoal(sessionId, objective, sink) {

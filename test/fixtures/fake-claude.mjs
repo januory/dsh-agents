@@ -188,6 +188,11 @@ rl.on('line', line => {
     out({ type: 'user', session_id: sessionId, message: { role: 'user', content: stdout } })
     return
   }
+  if (text === '/missing-command') {
+    out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "/missing-command isn't available in this environment." }], usage: { input_tokens: 0, output_tokens: 0 } } })
+    out({ type: 'result', subtype: 'success', is_error: false, result: "/missing-command isn't available in this environment.", num_turns: 0, duration_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, session_id: sessionId })
+    return
+  }
   if (text.startsWith('/goal')) {
     const command = `<command-name>/goal</command-name>\n<command-args>${text.slice(5).trim()}</command-args>`
     record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content: command } })

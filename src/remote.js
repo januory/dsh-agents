@@ -45,6 +45,8 @@ export const INVOCATIONS = [
   invocation('stopTask', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('taskId')]),
   invocation('closeSession', [jsonParameter('provider'), jsonParameter('sessionId')]),
   invocation('compactSession', [jsonParameter('provider'), jsonParameter('sessionId')]),
+  invocation('reviewSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('target')]),
+  invocation('commandSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('op'), jsonParameter('arg', { optional: true })]),
   invocation('goalSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('op'), jsonParameter('objective', { optional: true })]),
   invocation('mcpSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('op'), jsonParameter('payload', { optional: true })]),
   invocation('startTurn', [jsonParameter('provider'), jsonParameter('request')]),

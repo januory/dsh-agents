@@ -5,7 +5,7 @@ import { selectOpenWindow } from './transcript-window.js'
 
 const TURN_POLL_MS = 250
 const APPROVAL_POLL_MS = 600
-const LIST_REFRESH_MS = 8_000
+const LIST_REFRESH_MS = 4_000
 const ACTIVE_REFRESH_MS = 2_000
 const TASK_REFRESH_MS = 1_500
 const MAX_RENDERED_EVENTS = 300
@@ -153,7 +153,10 @@ export class AgentCliController {
       const entry = d.byProvider[provider]
       entry.loading = false
       entry.loaded = true
-      if (answer.ok) entry.list = answer.models
+      if (answer.ok) {
+        entry.list = answer.models
+        entry.commands = answer.commands ?? []
+      }
     })
   }
 
@@ -397,6 +400,58 @@ export class AgentCliController {
     if (this.turnId === undefined) return
     await this.call('cancelTurn', this.turnId)
     void this.refreshActive()
+  }
+
+  async review(provider, sessionId, cwd, target) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    const state = this.transcript.getSnapshot()
+    if (state.sending) return { ok: false, error: 'busy' }
+    this.transcript.update(d => {
+      d.sending = true
+      d.error = null
+    })
+    const answer = await this.call('reviewSession', provider, sessionId, cwd, target)
+    if (this.disposed) return answer
+    this.transcript.update(d => { d.sending = false })
+    if (!answer.ok) {
+      this.transcript.update(d => { d.error = answer.error })
+      return answer
+    }
+    if (answer.turnId !== undefined) this.#attach(answer.turnId, 0)
+    return answer
+  }
+
+  async command(provider, sessionId, cwd, op, arg) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    const answer = await this.call('commandSession', provider, sessionId, cwd, op, arg)
+    if (!answer.ok || this.disposed) return answer
+    if (op === 'fork' && answer.id !== undefined) {
+      await this.open(provider, answer.id, { cwd: answer.cwd })
+      void this.refreshSessions(provider)
+    } else if (op === 'archive' || op === 'delete') {
+      void this.open(provider, null, { cwd })
+      void this.refreshSessions(provider)
+    } else if (op === 'cd' && answer.cwd !== undefined) {
+      this.transcript.update(d => {
+        if (d.session !== null) d.session = { ...d.session, cwd: answer.cwd }
+      })
+      this.sessions.update(d => {
+        const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
+        if (row !== undefined) row.cwd = answer.cwd
+      })
+    }
+    return answer
+  }
+
+  async resumeSession(provider, query) {
+    const rows = this.sessions.getSnapshot().byProvider[provider]?.list ?? []
+    const text = String(query ?? '').trim()
+    if (text === '') return { ok: false, error: 'no-match' }
+    const needle = text.toLowerCase()
+    const row = rows.find(item => item.id === text) ?? rows.find(item => item.title.toLowerCase().includes(needle))
+    if (row === undefined) return { ok: false, error: 'no-match' }
+    await this.open(provider, row.id)
+    return { ok: true, id: row.id, title: row.title }
   }
 
   async compact(provider, sessionId) {

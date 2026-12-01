@@ -266,6 +266,22 @@ test('a rename local command settles from its marked result without a user repla
   }
 })
 
+test('a slash command the CLI answers itself settles without a user replay', async () => {
+  const s = setup()
+  try {
+    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })
+    const { sessionId } = await waitStatus(s.turns, first.turnId, ['done'])
+    const missing = await s.turns.start(s.provider, { cwd: s.cwd, sessionId, text: '/missing-command' })
+    const done = await waitStatus(s.turns, missing.turnId, ['done'])
+    assert.ok(done.events.some(e => e.type === 'assistant' && e.text.includes("isn't available")))
+    const after = await s.turns.start(s.provider, { cwd: s.cwd, sessionId, text: 'again' })
+    await waitStatus(s.turns, after.turnId, ['done'])
+    assert.equal(s.spawns(), 1)
+  } finally {
+    s.cleanup()
+  }
+})
+
 test('a background task keeps its session active after the turn ends', async () => {
   const s = setup()
   try {

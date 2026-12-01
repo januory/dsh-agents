@@ -16,7 +16,7 @@ function parseLines(text, { dropFirst = false, dropLast = false } = {}) {
   return records
 }
 
-function readRange(path, start, length) {
+export function readRange(path, start, length) {
   const fd = openSync(path, 'r')
   try {
     const buffer = Buffer.alloc(length)

@@ -106,6 +106,43 @@ rl.on('line', line => {
       }, 20)
       return
     }
+    case 'review/start':
+      reply(id, { reviewThreadId: params.threadId, turn: { id: 't-review', status: 'inProgress' } })
+      setTimeout(() => {
+        notify('turn/started', { threadId: params.threadId, turn: { id: 't-review', status: 'inProgress' } })
+        notify('item/completed', { threadId: params.threadId, item: { type: 'agentMessage', id: 'r1', text: 'REVIEW_OK' } })
+        notify('turn/completed', { threadId: params.threadId, turn: { id: 't-review', status: 'completed' } })
+      }, 50)
+      return
+    case 'thread/fork': {
+      const thread = { id: `fork-${randomUUID().slice(0, 8)}`, createdAt: now(), preview: '', status: { type: 'idle' }, source: 'cli', historyMode: 'native', items: [], cwd: threads.get(params.threadId)?.cwd ?? '/tmp', model: 'fake-codex' }
+      threads.set(thread.id, thread)
+      reply(id, { thread, cwd: thread.cwd, model: thread.model })
+      return
+    }
+    case 'thread/archive':
+    case 'thread/unarchive':
+    case 'thread/delete':
+      reply(id, {})
+      return
+    case 'skills/list':
+      reply(id, { data: [{ cwd: params.cwds?.[0] ?? '/tmp', errors: [], skills: [{ name: 'commit', description: 'Write commit messages', enabled: true, path: '/skills/commit', scope: 'user' }] }] })
+      return
+    case 'app/list':
+      reply(id, { data: [{ id: 'app1', name: 'App One', description: 'First app' }], nextCursor: null })
+      return
+    case 'plugin/list':
+      reply(id, { marketplaces: [{ name: 'local', plugins: [{ id: 'p1', name: 'plugin-one', installed: true, interface: { displayName: 'Plugin One', shortDescription: 'Does things' } }] }] })
+      return
+    case 'config/read':
+      reply(id, { config: { model: 'fake-codex', approval_policy: 'on-request', sandbox_mode: 'workspace-write' }, origins: {} })
+      return
+    case 'account/usage/read':
+      reply(id, { summary: { lifetimeTokens: 1234 }, threadUsage: { threadId: params.threadId, estimatedUsageCreditsMicros: 5, groups: [] } })
+      return
+    case 'account/logout':
+      reply(id, {})
+      return
     case 'thread/goal/get':
       reply(id, { goal })
       return

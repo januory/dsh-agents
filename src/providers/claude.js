@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines } from './cli.js'
-import { headTail, tailRecords, tailText } from './files.js'
+import { headTail, readRange, tailRecords, tailText } from './files.js'
 import { ClaudeLive, claudeUsageOf, mergeTasks, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
@@ -30,10 +30,32 @@ function epochMs(value) {
   return value < 1e11 ? value * 1000 : value
 }
 
+// A slash command the CLI answers itself (an unsupported one included) reports
+// a result with no model usage and never replays the written user frame.
+function localReply(usage) {
+  return usage.input_tokens === 0 && (usage.output_tokens ?? 0) === 0 && (usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0
+}
+
 function localCommandOf(frame) {
   const content = frame.message?.content
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
   return text.includes('<local-command-stdout>') ? text : undefined
+}
+
+// Goal polls run while a turn is live, so only goal_status lines are parsed;
+// everything else in the multi-megabyte tail is skipped as a substring.
+function goalRecords(text) {
+  const out = []
+  for (const line of text.split('\n')) {
+    if (!line.includes('goal_status')) continue
+    try {
+      const record = JSON.parse(line)
+      if (record?.type === 'attachment' && record.attachment?.type === 'goal_status') out.push(record)
+    } catch {
+      // A torn line from a concurrent writer is not a record.
+    }
+  }
+  return out
 }
 
 // The CLI persists a goal as goal_status attachments: the latest one with
@@ -104,6 +126,7 @@ export function createClaudeProvider(config) {
   const commandName = config.command || 'claude'
   const summaryCache = new Map()
   const tasksCache = new Map()
+  const goalWatches = new Map()
   const pathIndex = new Map()
   const ownPids = new Set()
   const children = new Map()
@@ -181,22 +204,22 @@ export function createClaudeProvider(config) {
     return summary
   }
 
-  let modelsCache
-  async function probeModels() {
-    if (modelsCache !== undefined && Date.now() - modelsCache.at < 10 * 60_000) return modelsCache.promise
+  let catalogCache
+  async function probeCatalog() {
+    if (catalogCache !== undefined && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache.promise
     const command = resolveCommand(commandName)
-    if (command === undefined) return []
+    if (command === undefined) return { models: [], commands: [] }
     const promise = new Promise(resolve => {
       let done = false
-      const finish = models => {
+      const finish = catalog => {
         if (done) return
         done = true
         clearTimeout(timer)
-        resolve(models)
+        resolve(catalog)
       }
-      // Initialize-only handshake: the CLI answers with its model catalog and
-      // exits on closed stdin without a model call; persistence is off so no
-      // transcript is written for the probe.
+      // Initialize-only handshake: the CLI answers with its model and command
+      // catalogs and exits on closed stdin without a model call; persistence is
+      // off so no transcript is written for the probe.
       const child = spawnLines({
         command,
         args: ['-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', '--no-session-persistence'],
@@ -204,21 +227,31 @@ export function createClaudeProvider(config) {
         onLine: line => {
           const frame = parseJsonLine(line)
           if (frame?.type !== 'control_response') return
-          const models = frame.response?.response?.models
-          finish(Array.isArray(models) ? models.filter(m => typeof m.value === 'string' && m.value !== 'default').map(m => ({ id: m.value, label: m.displayName ?? m.value, description: m.description })) : [])
+          const response = frame.response?.response
+          const models = Array.isArray(response?.models)
+            ? response.models.filter(m => typeof m.value === 'string' && m.value !== 'default').map(m => ({ id: m.value, label: m.displayName ?? m.value, description: m.description }))
+            : []
+          const commands = Array.isArray(response?.commands)
+            ? response.commands.filter(c => typeof c?.name === 'string' && c.name !== '').map(c => ({
+              name: c.name,
+              description: typeof c.description === 'string' ? c.description : '',
+              hint: typeof c.argumentHint === 'string' ? c.argumentHint : '',
+            }))
+            : []
+          finish({ models, commands })
           child.endInput()
         },
-        onExit: () => finish([]),
-        onError: () => finish([]),
+        onExit: () => finish({ models: [], commands: [] }),
+        onError: () => finish({ models: [], commands: [] }),
       })
       const timer = setTimeout(() => {
         child.kill()
-        finish([])
+        finish({ models: [], commands: [] })
       }, 20_000)
       timer.unref?.()
-      child.write(`${JSON.stringify({ type: 'control_request', request_id: 'dsh-models', request: { subtype: 'initialize', hooks: {} } })}\n`)
+      child.write(`${JSON.stringify({ type: 'control_request', request_id: 'dsh-catalog', request: { subtype: 'initialize', hooks: {} } })}\n`)
     })
-    modelsCache = { at: Date.now(), promise }
+    catalogCache = { at: Date.now(), promise }
     return promise
   }
 
@@ -240,6 +273,31 @@ export function createClaudeProvider(config) {
     const tasks = tasksFromRecords(tailRecords(path, MAX_TRANSCRIPT_BYTES).records)
     tasksCache.set(path, { key, tasks })
     return tasks
+  }
+
+  // Goal state only ever appends, so after the first tail scan each poll reads
+  // the new bytes; the 8KB overlap keeps a record split by the read boundary.
+  function watchedGoal(id) {
+    const path = findPath(id)
+    const stat = statSync(path)
+    const previous = goalWatches.get(id)
+    if (previous === undefined || previous.path !== path || stat.size < previous.size) {
+      const start = Math.max(0, stat.size - MAX_TRANSCRIPT_BYTES)
+      let text = readRange(path, start, stat.size - start)
+      if (start > 0) {
+        const cut = text.indexOf('\n')
+        text = cut === -1 ? '' : text.slice(cut + 1)
+      }
+      const goal = goalOf(goalRecords(text))
+      goalWatches.set(id, { path, size: stat.size, tail: text.slice(-8192), goal })
+      return goal
+    }
+    if (stat.size === previous.size) return previous.goal
+    const text = previous.tail + readRange(path, previous.size, stat.size - previous.size)
+    const last = text.lastIndexOf('\n')
+    const goal = goalOf(goalRecords(last === -1 ? '' : text.slice(0, last))) ?? previous.goal
+    goalWatches.set(id, { path, size: stat.size, tail: text.slice(-8192), goal })
+    return goal
   }
 
   function entryFor(sessionId) {
@@ -575,7 +633,7 @@ export function createClaudeProvider(config) {
           turn.usage.costUsd += frame.total_cost_usd ?? 0
           turn.usage.durationMs += frame.duration_ms ?? 0
           // Local commands (/rename, /model, …) answer with a marked result but never replay the written frame.
-          if (frame.local_command !== undefined) turn.queued.shift()
+          if (frame.local_command !== undefined || localReply(frameUsage)) turn.queued.shift()
           if (frame.is_error === true || turn.queued.length === 0) {
             settleTurn(entry, {
               status: frame.is_error === true ? 'error' : 'done',
@@ -684,8 +742,8 @@ export function createClaudeProvider(config) {
     id: 'claude',
     label: 'Claude Code',
     permissionModes: PERMISSION_MODES,
-    // Proven against the CLI: /goal and /compact parse from stream-json input; /plan reports unavailable in print mode.
-    commands: ['goal', 'compact'],
+    // Proven against the CLI: /goal, /compact and /rename parse from stream-json input; /plan reports unavailable in print mode.
+    commands: ['goal', 'compact', 'rename'],
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 
     async detect() {
@@ -715,7 +773,13 @@ export function createClaudeProvider(config) {
       return summaries
     },
 
-    listModels: probeModels,
+    async listModels() {
+      return (await probeCatalog()).models
+    },
+
+    async listCommands() {
+      return (await probeCatalog()).commands
+    },
 
     async readTranscript(id) {
       const path = findPath(id)
@@ -730,7 +794,7 @@ export function createClaudeProvider(config) {
     },
 
     getGoal(id) {
-      return { goal: goalOf(tailRecords(findPath(id), MAX_TRANSCRIPT_BYTES).records) }
+      return { goal: watchedGoal(id) }
     },
 
     activeBackground() {

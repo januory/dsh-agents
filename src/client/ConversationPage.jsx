@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { IconChevronDownOutlineRegular, IconFlatListOutlineRegular, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, IconFlatListOutlineRegular, Tag, Tooltip, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon } from './SourceIcon.jsx'
 import { Composer } from './Composer.jsx'
@@ -33,7 +33,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, sidebar } = props
+  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const providers = useAgentProviders(s => s.list)
@@ -60,7 +60,12 @@ export function ConversationPage(props) {
     if (goalSessionId === undefined) { setGoalState(null); return }
     void goalGet(source, goalSessionId).then(answer => {
       if (version !== goalVersion.current) return
-      if (answer?.ok) setGoalState(answer.goal ?? null)
+      if (answer?.ok !== true) return
+      const next = answer.goal ?? null
+      setGoalState(current => {
+        if (next === null) return current === null ? current : null
+        return current !== null && current.objective === next.objective && current.status === next.status ? current : next
+      })
     })
   }, [goalGet, source, goalSessionId])
   useEffect(() => { refreshGoal() }, [refreshGoal])
@@ -73,7 +78,9 @@ export function ConversationPage(props) {
   const turnLive = turnStatus !== undefined && isLive(turnStatus)
   useEffect(() => {
     if (!turnLive) return
-    const timer = setInterval(refreshGoal, 2500)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshGoal()
+    }, 3000)
     return () => clearInterval(timer)
   }, [turnLive, refreshGoal])
   const conversationRef = useRef(null)
@@ -189,6 +196,19 @@ export function ConversationPage(props) {
       onCompact={() => compact(source, session?.id)}
       onGoal={(op, objective) => goal(source, session?.id, op, objective)}
       onGoalChanged={refreshGoal}
+      onRename={rename}
+      onNew={() => open(source, null, { cwd: transcript.cwd ?? session?.cwd })}
+      onReview={target => review(source, session?.id, transcript.cwd ?? session?.cwd, target)}
+      onCommand={(providerId, op, arg) => command(providerId, session?.id, transcript.cwd ?? session?.cwd, op, arg)}
+      onResume={query => resumeSession(source, query)}
+      onCopyLast={() => {
+        const last = [...transcript.events].reverse().find(event => event.type === 'assistant' && typeof event.text === 'string' && event.text !== '')
+        if (last === undefined) return false
+        void writeClipboard(last.text)
+        return true
+      }}
+      onStopTask={taskId => stopTask(taskId)}
+      onQuit={() => session?.id === undefined ? { closed: false } : closeSession(source, session.id)}
       goal={goalState}
       onStop={() => { void cancel() }}
       onSend={request => send(source, { sessionId: session?.id, ...request })}

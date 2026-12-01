@@ -63,6 +63,56 @@ test('compact resumes without overrides and renders the compaction item', async 
   }
 })
 
+test('review runs through review/start as a turn', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.review(s.provider, 'th1', { type: 'uncommittedChanges' })
+    const poll = await waitDone(s.turns, turnId)
+    assert.ok(poll.events.some(e => e.type === 'assistant' && e.text === 'REVIEW_OK'))
+    const start = s.requests().find(r => r.method === 'review/start')
+    assert.deepEqual(start.params.target, { type: 'uncommittedChanges' })
+    assert.equal(start.params.threadId, 'th1')
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('thread commands, catalogs and account calls reach the app server', async () => {
+  const s = setup()
+  try {
+    const catalog = await s.provider.listCommands()
+    assert.equal(catalog.length, 62)
+    for (const name of ['review', 'skills', 'export', 'fork', 'archive', 'cd', 'mcp', 'theme']) assert.ok(catalog.some(command => command.name === name), name)
+    const fork = await s.provider.forkThread('th1')
+    assert.match(fork.id, /^fork-/)
+    assert.equal((await s.provider.archiveThread('th1')).archived, true)
+    assert.equal((await s.provider.unarchiveThread('th1')).unarchived, true)
+    assert.equal((await s.provider.deleteThread('th1')).deleted, true)
+    assert.deepEqual(await s.provider.listSkills('th1', '/work'), [{ name: 'commit', description: 'Write commit messages' }])
+    assert.deepEqual(await s.provider.listApps('th1'), [{ name: 'App One', description: 'First app' }])
+    assert.deepEqual(await s.provider.listPlugins('th1', '/work'), [{ name: 'Plugin One', description: 'Does things' }])
+    assert.equal((await s.provider.readConfig('th1', '/work')).model, 'fake-codex')
+    assert.equal((await s.provider.accountUsage('th1')).summary.lifetimeTokens, 1234)
+    assert.deepEqual(await s.provider.logout(), { loggedOut: true })
+    const methods = s.requests().map(r => r.method)
+    for (const method of ['thread/fork', 'thread/archive', 'thread/unarchive', 'thread/delete', 'skills/list', 'app/list', 'plugin/list', 'config/read', 'account/usage/read', 'account/logout']) assert.ok(methods.includes(method), method)
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('turns carry the requested working directory', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.dir, text: 'hi' })
+    await waitDone(s.turns, turnId)
+    const start = s.requests().find(r => r.method === 'turn/start')
+    assert.equal(start.params.cwd, s.dir)
+  } finally {
+    s.cleanup()
+  }
+})
+
 test('goal set runs as a turn with user origin; get and clear are direct reads', async () => {
   const s = setup()
   try {

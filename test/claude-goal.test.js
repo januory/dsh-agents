@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClaudeProvider } from '../src/providers/claude.js'
@@ -14,10 +14,14 @@ function setup(records) {
   mkdirSync(cwd, { recursive: true })
   const project = join(home, 'projects', cwd.replace(/[\\/:.]/g, '-'))
   mkdirSync(project, { recursive: true })
-  writeFileSync(join(project, `${sessionId}.jsonl`), records.map(record => JSON.stringify(record)).join('\n') + '\n')
+  const file = join(project, `${sessionId}.jsonl`)
+  writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n') + '\n')
   const provider = createClaudeProvider({ command: 'claude', home })
   return {
     provider,
+    append(record) {
+      appendFileSync(file, JSON.stringify(record) + '\n')
+    },
     cleanup() {
       provider.dispose()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
@@ -44,6 +48,19 @@ test('claude goal reads the latest goal_status attachment', () => {
 test('a met goal_status closes the goal', () => {
   const s = setup([goalRecord('objective', false), goalRecord('objective', true)])
   try {
+    assert.equal(s.provider.getGoal(sessionId).goal.status, 'complete')
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('a poll picks up goal records appended after the first read', () => {
+  const s = setup([goalRecord('first objective', false)])
+  try {
+    assert.equal(s.provider.getGoal(sessionId).goal.objective, 'first objective')
+    s.append(goalRecord('second objective', false, '2026-12-01T00:00:01.000Z'))
+    assert.equal(s.provider.getGoal(sessionId).goal.objective, 'second objective')
+    s.append(goalRecord('second objective', true, '2026-12-01T00:00:02.000Z'))
     assert.equal(s.provider.getGoal(sessionId).goal.status, 'complete')
   } finally {
     s.cleanup()

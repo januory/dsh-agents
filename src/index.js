@@ -1,5 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote.js'
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
@@ -8,6 +10,7 @@ import { TurnManager } from './turns.js'
 import { applyOverlay, overlayKey, providerSettings, providerWorkspaces, readState, reportedCapacity, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
+import { expandHome } from './providers/cli.js'
 
 export const name = 'dsh-agents'
 
@@ -24,6 +27,33 @@ export const Config = z.object({
 })
 
 const DETECT_TTL_MS = 60_000
+const run = promisify(execFile)
+
+function stamp() {
+  return new Date().toISOString().replace(/[:.]/g, '-')
+}
+
+function markdownOf(providerId, session, events) {
+  const lines = [`# ${session.title || session.id}`, '']
+  if (session.cwd) lines.push(`- cwd: ${session.cwd}`)
+  if (session.model) lines.push(`- model: ${session.model}`)
+  lines.push(`- provider: ${providerId}`, '')
+  for (const event of events) {
+    if (event.type === 'user' && event.text) lines.push('## User', '', event.text, '')
+    else if (event.type === 'assistant' && event.text) lines.push('## Assistant', '', event.text, '')
+    else if (event.type === 'tool' && typeof event.name === 'string') lines.push(`- tool: \`${event.name}\``)
+  }
+  return lines.join('\n')
+}
+
+async function diffOf(cwd) {
+  const diff = await run('git', ['-C', cwd, 'diff', '--no-color'], { maxBuffer: 16 * 1024 * 1024 })
+  const status = await run('git', ['-C', cwd, 'status', '--porcelain'], { maxBuffer: 16 * 1024 * 1024 })
+  const untracked = status.stdout.split('\n').filter(line => line.startsWith('?? ')).map(line => line.slice(3))
+  return { diff: diff.stdout, untracked }
+}
+
+const CONFIG_KEYS = ['model', 'model_provider', 'approval_policy', 'sandbox_mode', 'profile', 'service_tier']
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -125,7 +155,8 @@ export function apply(ctx, config) {
       try {
         const provider = registry.get(providerId)
         const models = provider.listModels === undefined ? [] : await provider.listModels()
-        return { ok: true, models }
+        const commands = provider.listCommands === undefined ? [] : await provider.listCommands()
+        return { ok: true, models, commands }
       } catch (error) {
         return failure(error)
       }
@@ -218,6 +249,77 @@ export function apply(ctx, config) {
         if (op === 'add') return { ok: true, result: await manage('mcpAdd')(sessionId, cwd, payload?.name, payload?.cfg, payload?.scope) }
         if (op === 'remove') return { ok: true, result: await manage('mcpRemove')(sessionId, cwd, payload?.name, payload?.scope) }
         return { ok: false, error: `agent-cli: unknown mcp op "${op}"` }
+      } catch (error) {
+        return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
+      }
+    },
+    async reviewSession(providerId, sessionId, cwd, target) {
+      try {
+        const provider = registry.get(providerId)
+        const status = await detect(provider)
+        if (!status.available) throw new Error(status.error ?? `${provider.label} is not available`)
+        if (!existsSync(cwd)) throw new Error(`agent-cli: working directory does not exist: ${cwd}`)
+        const started = await turns.review(provider, sessionId, target)
+        return { ok: true, ...started }
+      } catch (error) {
+        return failure(error)
+      }
+    },
+    async commandSession(providerId, sessionId, cwd, op, arg) {
+      try {
+        const provider = registry.get(providerId)
+        const need = name => {
+          if (typeof provider[name] !== 'function') {
+            const error = new Error(`agent-cli: ${providerId} does not support ${op}`)
+            error.code = 'unsupported'
+            throw error
+          }
+          return provider[name].bind(provider)
+        }
+        if (op === 'fork') return { ok: true, ...(await need('forkThread')(sessionId)) }
+        if (op === 'archive') return { ok: true, ...(await need('archiveThread')(sessionId)) }
+        if (op === 'delete') return { ok: true, ...(await need('deleteThread')(sessionId)) }
+        if (op === 'unarchive') return { ok: true, ...(await need('unarchiveThread')(sessionId)) }
+        if (op === 'skills') return { ok: true, skills: await need('listSkills')(sessionId, cwd) }
+        if (op === 'apps') return { ok: true, apps: await need('listApps')(sessionId) }
+        if (op === 'plugins') return { ok: true, plugins: await need('listPlugins')(sessionId, cwd) }
+        if (op === 'mcp') return { ok: true, ...(await need('mcpStatus')(sessionId)) }
+        if (op === 'usage') {
+          const usage = await need('accountUsage')(sessionId)
+          return { ok: true, summary: usage.summary ?? null, threadUsage: usage.threadUsage ?? null }
+        }
+        if (op === 'config') {
+          const config = await need('readConfig')(sessionId, cwd)
+          const summary = CONFIG_KEYS.filter(key => config[key] !== undefined && config[key] !== null).map(key => `${key}=${JSON.stringify(config[key])}`).join(' · ')
+          return { ok: true, summary: summary === '' ? 'default' : summary }
+        }
+        if (op === 'logout') return { ok: true, ...(await need('logout')()) }
+        if (op === 'rollout') {
+          const path = need('rolloutPath')(sessionId)
+          return { ok: true, path }
+        }
+        if (op === 'export') {
+          const { session, events } = await provider.readTranscript(sessionId)
+          const path = join(cwd, `${providerId}-export-${stamp()}.md`)
+          writeFileSync(path, markdownOf(providerId, session, events))
+          return { ok: true, path }
+        }
+        if (op === 'diff') {
+          const { diff, untracked } = await diffOf(cwd)
+          const path = join(cwd, `${providerId}-diff-${stamp()}.patch`)
+          const text = `${diff}${untracked.length === 0 ? '' : `\n# untracked\n${untracked.map(name => `?? ${name}`).join('\n')}\n`}`
+          writeFileSync(path, text)
+          return { ok: true, path, lines: text.split('\n').length }
+        }
+        if (op === 'cd') {
+          const raw = String(arg ?? '').trim()
+          if (raw === '') throw new Error('agent-cli: a directory is required')
+          const target = expandHome(raw)
+          const path = resolve(cwd, target)
+          if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error(`agent-cli: not a directory: ${path}`)
+          return { ok: true, cwd: path }
+        }
+        return { ok: false, error: `agent-cli: unknown command op "${op}"` }
       } catch (error) {
         return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
       }

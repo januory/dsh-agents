@@ -1,18 +1,37 @@
 const COMMANDS = [
   { name: 'file', section: 'add', icon: 'paperclip', labelKey: 'palette.file', descKey: 'palette.file.desc', available: () => true },
-  { name: 'goal', section: 'add', icon: 'goal', labelKey: 'palette.goal', descKey: 'palette.goal.desc', available: ({ provider, hasSession }) => hasSession && provider?.commands?.includes('goal') === true },
-  { name: 'plan', section: 'add', icon: 'plan', labelKey: 'palette.plan', descKey: 'palette.plan.desc', available: ({ provider, hasSession }) => hasSession && provider?.commands?.includes('plan') === true },
-  { name: 'compact', section: 'commands', icon: 'compact', labelKey: 'palette.compact', descKey: 'palette.compact.desc', available: ({ provider, hasSession }) => hasSession && provider?.commands?.includes('compact') === true },
+  { name: 'goal', section: 'add', icon: 'goal', labelKey: 'palette.goal', descKey: 'palette.goal.desc', available: ({ provider }) => provider?.commands?.includes('goal') === true },
+  { name: 'plan', section: 'add', icon: 'plan', labelKey: 'palette.plan', descKey: 'palette.plan.desc', available: ({ provider }) => provider?.commands?.includes('plan') === true },
+  { name: 'compact', section: 'commands', icon: 'compact', labelKey: 'palette.compact', descKey: 'palette.compact.desc', available: ({ provider }) => provider?.commands?.includes('compact') === true },
+  { name: 'rename', section: 'commands', icon: 'edit', labelKey: 'palette.rename', descKey: 'palette.rename.desc', available: ({ provider }) => provider?.commands?.includes('rename') === true },
+  { name: 'model', section: 'commands', icon: 'settings', labelKey: 'palette.model', descKey: 'palette.model.desc', insert: '/model ', available: ({ provider }) => provider?.commands?.includes('model') === true },
+  { name: 'permissions', section: 'commands', icon: 'sliders', labelKey: 'palette.permissions', descKey: 'palette.permissions.desc', insert: '/permissions ', available: ({ provider }) => provider?.commands?.includes('permissions') === true },
+  { name: 'status', section: 'commands', icon: 'info', labelKey: 'palette.status', descKey: 'palette.status.desc', insert: '/status', available: ({ provider }) => provider?.commands?.includes('status') === true },
 ]
 
-export function commandRows({ provider, hasSession, t }) {
-  return COMMANDS.filter(entry => entry.available({ provider, hasSession })).map(entry => ({
+/** The CLI's own catalog, minus the rows that already have a dedicated action. */
+export function commandRows({ provider, commands, t }) {
+  const rows = COMMANDS.filter(entry => entry.available({ provider })).map(entry => ({
     name: entry.name,
     section: t(`palette.section.${entry.section}`),
     label: t(entry.labelKey),
     description: t(entry.descKey),
     icon: entry.icon,
+    ...(entry.insert === undefined ? {} : { insert: entry.insert }),
   }))
+  const seen = new Set(rows.map(row => row.name))
+  for (const command of commands ?? []) {
+    if (seen.has(command.name)) continue
+    rows.push({
+      name: `/${command.name}`,
+      section: t('palette.section.commands'),
+      label: `/${command.name}`,
+      description: command.description ?? '',
+      icon: 'code',
+      insert: `/${command.name} `,
+    })
+  }
+  return rows
 }
 
 const WORD = /[\p{L}\p{N}_]/u
@@ -87,11 +106,63 @@ export function goalClaim(text) {
   return { op: 'set', objective }
 }
 
-export function goalPrefix(t) {
-  return `/${t('goal.token')} `
+export function goalPrefix() {
+  return '/goal '
 }
 
-/** The CLIs only parse the English command; the palette inserts the localized token. */
+/** The CLIs only parse the English command; manual Chinese input is normalized. */
 export function goalWire(text) {
   return text.replace(/^\/目标(?=\s|$)/, '/goal')
+}
+
+// Codex TUI commands with no app-server surface: the composer answers them
+// with what the dsh counterpart is, instead of sending them to the model.
+const TUI_ONLY = new Set([
+  'presets', 'daybreak', 'ide', 'keymap', 'vim', 'setup-default-sandbox', 'experimental', 'approve',
+  'memories', 'import', 'hooks', 'worktree', 'app', 'init', 'recap', 'plan', 'voice', 'raw', 'tui',
+  'warnings', 'daemon', 'rc', 'remote', 'statusline', 'theme', 'pets', 'pet', 'feedback', 'test-approval',
+  'debug-m-drop', 'debug-m-update',
+])
+
+/** Commands the composer runs for a CLI whose transport does not parse them itself. */
+export function rpcCommand(text) {
+  if (!text.startsWith('/')) return null
+  const match = /^\/([^\s/]+)(?:[ \t]+([\s\S]*))?$/.exec(text)
+  if (match === null) return { op: 'unsupported', name: text.slice(1).trim() }
+  const raw = match[1]
+  const name = raw.toLowerCase()
+  const args = (match[2] ?? '').trim()
+  if (name === 'compact') return args === '' ? { op: 'compact' } : { op: 'unsupported', name: raw }
+  if (name === 'rename' || name === 'title') return { op: 'rename', title: args }
+  if (name === 'model') return { op: 'model', arg: args }
+  if (name === 'permissions' || name === 'approvals') return { op: 'permissions', arg: args }
+  if (name === 'status') return args === '' ? { op: 'status' } : { op: 'unsupported', name: raw }
+  if (name === 'pwd' || name === 'cwd') return args === '' ? { op: 'pwd' } : { op: 'unsupported', name: raw }
+  if (name === 'new' || name === 'clear') return args === '' ? { op: 'new' } : { op: 'unsupported', name: raw }
+  if (name === 'review') return { op: 'review', target: args === '' ? { type: 'uncommittedChanges' } : { type: 'custom', instructions: args } }
+  if (name === 'fork') return { op: 'fork' }
+  if (name === 'side' || name === 'btw') return { op: 'fork', side: true }
+  if (name === 'archive') return { op: 'archive' }
+  if (name === 'delete') return { op: 'delete' }
+  if (name === 'unarchive') return { op: 'unarchive' }
+  if (name === 'skills') return { op: 'skills' }
+  if (name === 'apps') return { op: 'apps' }
+  if (name === 'plugins') return { op: 'plugins' }
+  if (name === 'config' || name === 'debug-config') return { op: 'config' }
+  if (name === 'usage') return { op: 'usage' }
+  if (name === 'mcp') return { op: 'mcp' }
+  if (name === 'export') return { op: 'export' }
+  if (name === 'diff') return { op: 'diff' }
+  if (name === 'copy') return { op: 'copy' }
+  if (name === 'ps') return { op: 'ps' }
+  if (name === 'stop' || name === 'clean') return { op: 'stop' }
+  if (name === 'logout') return { op: 'logout' }
+  if (name === 'quit' || name === 'exit') return { op: 'quit' }
+  if (name === 'rollout') return { op: 'rollout' }
+  if (name === 'cd') return { op: 'cd', arg: args }
+  if (name === 'mention') return { op: 'mention' }
+  if (name === 'resume') return { op: 'resume', query: args }
+  if (name === 'agents' || name === 'subagents') return { op: 'agents' }
+  if (TUI_ONLY.has(name)) return { op: 'tui', name }
+  return { op: 'unsupported', name: raw }
 }

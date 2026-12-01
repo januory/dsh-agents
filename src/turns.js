@@ -36,6 +36,12 @@ export class TurnManager {
     return this.#begin(provider, { sessionId }, (req, sink) => provider.compact(req.sessionId, sink))
   }
 
+  async review(provider, sessionId, target) {
+    if (typeof provider.review !== 'function') throw new Error(`agent-cli: ${provider.id} does not support reviews`)
+    if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: a session is required')
+    return this.#begin(provider, { sessionId }, (req, sink) => provider.review(req.sessionId, target, sink))
+  }
+
   async goalSet(provider, sessionId, objective) {
     if (typeof provider.setGoal !== 'function') throw new Error(`agent-cli: ${provider.id} does not support goals`)
     if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: a session is required')

@@ -7,7 +7,7 @@ import {
 import { cx } from './cx.js'
 import { holdAttachments, readDraft, takeAttachments, writeDraft } from './drafts.js'
 import { effortLabel, goalStatusLabel, modeDesc, modeLabel } from './labels.js'
-import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, goalWire, hitKey } from './commands.js'
+import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, goalWire, hitKey, rpcCommand } from './commands.js'
 import { CommandPalette } from './CommandPalette.jsx'
 import { ComposerStats } from './ComposerStats.jsx'
 import { GoalBar } from './GoalBar.jsx'
@@ -20,6 +20,40 @@ let nextAttachmentKey = 0
 
 function hasFiles(event) {
   return event.dataTransfer !== null && [...event.dataTransfer.types].includes('Files')
+}
+
+const TUI_NOTES = {
+  theme: 'command.tui.appearance',
+  statusline: 'command.tui.appearance',
+  tui: 'command.tui.appearance',
+  keymap: 'command.tui.appearance',
+  vim: 'command.tui.appearance',
+  pets: 'command.tui.appearance',
+  pet: 'command.tui.appearance',
+  raw: 'command.tui.appearance',
+  daybreak: 'command.tui.appearance',
+  plan: 'command.tui.plan',
+  init: 'command.tui.init',
+  recap: 'command.tui.recap',
+  voice: 'command.tui.voice',
+  app: 'command.tui.app',
+  ide: 'command.tui.ide',
+  worktree: 'command.tui.worktree',
+  presets: 'command.tui.presets',
+  experimental: 'command.tui.experimental',
+  approve: 'command.tui.approve',
+  memories: 'command.tui.memories',
+  import: 'command.tui.import',
+  hooks: 'command.tui.hooks',
+  'setup-default-sandbox': 'command.tui.sandbox',
+  warnings: 'command.tui.warnings',
+  daemon: 'command.tui.daemon',
+  rc: 'command.tui.daemon',
+  remote: 'command.tui.daemon',
+  feedback: 'command.tui.feedback',
+  'test-approval': 'command.tui.debug',
+  'debug-m-drop': 'command.tui.debug',
+  'debug-m-update': 'command.tui.debug',
 }
 
 const MODE_GLYPHS = {
@@ -66,7 +100,7 @@ function SendGlyph({ kind }) {
  * left and the model chip plus the round send button right. Both chips carry
  * the CLI's own options; empty means the CLI's own default.
  */
-export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
+export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
   const [text, setText] = useState(() => readDraft(draftKey))
   const [cwd, setCwd] = useState(initialCwd ?? '')
   const [modeOpen, setModeOpen] = useState(false)
@@ -156,10 +190,13 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
   // Like dsh: a running turn keeps Stop only while the draft is empty; typing
   // turns the button back into Send, which steers the running turn.
   const showStop = busy && !sending && !hasDraft
-  const rows = useMemo(() => commandRows({ provider, hasSession: session != null, t }), [provider, session, t])
+  const rows = useMemo(() => commandRows({ provider, commands: models?.commands, t }), [provider, models, t])
   const visible = hit === null ? [] : filterRows(rows, hit.query)
   const open = hit !== null && visible.length > 0
   const claim = provider?.commands?.includes('goal') === true ? goalClaim(text) : null
+  // Claude parses its own commands from the written turn; the Codex transport
+  // does not, so the composer runs the ones the app-server exposes.
+  const rpcClaim = provider?.goal === true ? rpcCommand(text.trim()) : null
 
   const track = (value, caret) => {
     if (composing.current) return
@@ -207,6 +244,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
       void Promise.resolve(answer).then(() => onGoalChanged?.())
       return
     }
+    if (session === null) { notify(t('command.needSession'), false); return }
     const answer = await onGoal(claim.op, claim.objective)
     if (answer?.ok === false) {
       notify(t('goal.failed', { error: answer.error ?? '' }))
@@ -217,6 +255,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     if (claim.op === 'set') notify(t('goal.set', { objective: claim.objective }), false)
     else if (claim.op === 'clear') notify(answer?.cleared === false ? t('goal.nothingToClear') : t('goal.cleared'), false)
     else notify(answer?.goal == null ? t('goal.none') : t('goal.current', { status: goalStatusLabel(answer.goal.status, t), objective: answer.goal.objective }), false)
+    goalChanged()
   }
   const goalChanged = () => onGoalChanged?.()
   const goalSet = objective => {
@@ -241,10 +280,171 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
       return answer
     })
   }
+  const sessionCwd = session?.cwd ?? initialCwd ?? cwd
+  const runRpcClaim = async claim => {
+    if (claim.op === 'unsupported') { notify(t('command.unsupported', { name: claim.name }), false); return }
+    if (claim.op === 'pwd') { notify(sessionCwd === '' ? '?' : sessionCwd, false); return }
+    if (claim.op === 'status') {
+      notify(t('command.status', { id: session?.id ?? '-', cwd: sessionCwd, model: modelLabel, mode: modeLabel(permissionMode, t) }), false)
+      return
+    }
+    if (claim.op === 'model') {
+      if (claim.arg === '') { notify(t('command.modelCurrent', { model: modelLabel }), false); return }
+      const hit = modelList.find(m => m.id === claim.arg || m.label === claim.arg)
+      if (hit === undefined) { notify(t('command.unknownModel', { name: claim.arg }), false); return }
+      onLaunch({ model: hit.id })
+      notify(t('command.modelSet', { model: hit.label ?? hit.id }), false)
+      return
+    }
+    if (claim.op === 'permissions') {
+      const options = modes.filter(Boolean).map(mode => modeLabel(mode, t))
+      if (claim.arg === '') { notify(t('command.permissionsCurrent', { mode: modeLabel(permissionMode, t), list: options.join(', ') }), false); return }
+      const hit = (provider?.permissionModes ?? []).find(mode => mode === claim.arg || modeLabel(mode, t) === claim.arg)
+      if (hit === undefined) { notify(t('command.unknownPermission', { name: claim.arg }), false); return }
+      onLaunch({ permissionMode: hit })
+      notify(t('command.permissionSet', { mode: modeLabel(hit, t) }), false)
+      return
+    }
+    if (claim.op === 'new') {
+      setText('')
+      writeDraft(draftKey, '')
+      onNew?.()
+      return
+    }
+    if (session === null) { notify(t('command.needSession'), false); return }
+    const command = async (op, arg) => {
+      const answer = await onCommand(provider?.id, op, arg)
+      if (answer?.ok === false) notify(t('command.failed', { error: answer.error ?? '' }))
+      return answer
+    }
+    if (claim.op === 'review') {
+      const answer = await onReview(claim.target)
+      if (answer?.ok === false) notify(t('command.failed', { error: answer.error ?? '' }))
+      return
+    }
+    if (claim.op === 'fork') {
+      const answer = await command('fork')
+      if (answer?.ok === true) notify(t(claim.side === true ? 'command.sideOpened' : 'command.forked', { title: answer.id ?? '' }), false)
+      return
+    }
+    if (claim.op === 'archive' || claim.op === 'delete' || claim.op === 'unarchive') {
+      const answer = await command(claim.op)
+      if (answer?.ok === true) notify(t(`command.${claim.op === 'archive' ? 'archived' : claim.op === 'delete' ? 'deleted' : 'unarchived'}`), false)
+      return
+    }
+    if (claim.op === 'skills' || claim.op === 'apps' || claim.op === 'plugins') {
+      const answer = await command(claim.op)
+      if (answer?.ok !== true) return
+      const list = answer[claim.op] ?? []
+      const head = list.slice(0, 8).map(item => item.description === '' ? item.name : `${item.name} — ${item.description}`)
+      notify(list.length === 0 ? t(`command.${claim.op}Empty`) : t(`command.${claim.op}`, { list: head.join(' · ') }), false)
+      return
+    }
+    if (claim.op === 'mcp') {
+      const answer = await command('mcp')
+      if (answer?.ok !== true) return
+      const servers = answer.servers ?? []
+      notify(servers.length === 0 ? t('command.mcpEmpty') : t('command.mcp', { list: servers.map(server => `${server.name} ${server.status}`).join(' · ') }), false)
+      return
+    }
+    if (claim.op === 'config') {
+      const answer = await command('config')
+      if (answer?.ok === true) notify(t('command.config', { summary: answer.summary ?? '' }), false)
+      return
+    }
+    if (claim.op === 'usage') {
+      const answer = await command('usage')
+      if (answer?.ok !== true) return
+      const usd = answer.threadUsage?.estimatedUsageUsdMicros
+      notify(t('command.usage', {
+        tokens: answer.summary?.lifetimeTokens ?? '-',
+        cost: typeof usd === 'number' ? (usd / 1e6).toFixed(2) : '-',
+      }), false)
+      return
+    }
+    if (claim.op === 'export') {
+      const answer = await command('export')
+      if (answer?.ok === true) notify(t('command.exported', { path: answer.path }), false)
+      return
+    }
+    if (claim.op === 'diff') {
+      const answer = await command('diff')
+      if (answer?.ok === true) notify(t('command.diffSaved', { path: answer.path, lines: answer.lines ?? 0 }), false)
+      return
+    }
+    if (claim.op === 'rollout') {
+      const answer = await command('rollout')
+      if (answer?.ok === true) notify(answer.path === null ? t('command.rolloutMissing') : answer.path, false)
+      return
+    }
+    if (claim.op === 'copy') {
+      const copied = onCopyLast === undefined ? false : await onCopyLast()
+      notify(copied === false ? t('command.nothingToCopy') : t('command.copied'), false)
+      return
+    }
+    if (claim.op === 'ps') {
+      const running = (tasks ?? []).filter(task => task.status === 'running')
+      notify(running.length === 0 ? t('command.noTasks') : t('command.tasks', { list: running.map(task => task.label ?? task.id).slice(0, 8).join(' · ') }), false)
+      return
+    }
+    if (claim.op === 'stop') {
+      const running = (tasks ?? []).filter(task => task.status === 'running')
+      await Promise.all(running.map(task => onStopTask?.(task.id)))
+      notify(t('command.tasksStopped', { n: running.length }), false)
+      return
+    }
+    if (claim.op === 'logout') {
+      const answer = await command('logout')
+      if (answer?.ok === true) notify(t('command.loggedOut'), false)
+      return
+    }
+    if (claim.op === 'quit') {
+      const answer = await onQuit?.()
+      notify(answer?.closed === true ? t('command.processClosed') : t('command.processNotOwned'), false)
+      return
+    }
+    if (claim.op === 'cd') {
+      if (claim.arg === '') { notify(t('command.cdUsage'), false); return }
+      const answer = await command('cd', claim.arg)
+      if (answer?.ok === true) notify(t('command.cwdChanged', { cwd: answer.cwd }), false)
+      return
+    }
+    if (claim.op === 'mention') { actions.file(); return }
+    if (claim.op === 'resume') {
+      if (claim.query === '') { notify(t('command.resumeHint'), false); return }
+      const answer = await onResume?.(claim.query)
+      notify(answer?.ok === false ? t('command.resumeNone', { query: claim.query }) : t('command.resumed', { title: answer?.title ?? '' }), false)
+      return
+    }
+    if (claim.op === 'agents') { notify(t('command.agentsHint'), false); return }
+    if (claim.op === 'tui') { notify(t(TUI_NOTES[claim.name] ?? 'command.tuiOnly', { name: claim.name }), false); return }
+    if (claim.op === 'compact') {
+      if (busy) { notify(t('error.busy')); return }
+      setText('')
+      writeDraft(draftKey, '')
+      void Promise.resolve(onCompact()).then(answer => {
+        if (answer?.ok === false) notify(t('command.failed', { error: answer.error ?? '' }))
+      })
+      return
+    }
+    if (claim.title === '') { notify(t('command.renameUsage'), false); return }
+    const answer = await onRename(provider?.id, session.id, claim.title)
+    if (answer?.ok === false) {
+      notify(t('command.failed', { error: answer.error ?? '' }))
+      return
+    }
+    setText('')
+    writeDraft(draftKey, '')
+    notify(t('command.renamed', { title: claim.title }), false)
+  }
   const submit = () => {
     if (!canSend) return
     if (claim !== null) {
       void runGoal(claim)
+      return
+    }
+    if (rpcClaim !== null) {
+      void runRpcClaim(rpcClaim)
       return
     }
     sendText(text.trim())
@@ -252,11 +452,13 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
   const actions = {
     file: () => { fileInput.current?.click() },
     goal: () => {},
+    rename: () => {},
     plan: () => {
       if (busy) { notify(t('error.busy')); return }
       sendText('/plan')
     },
     compact: () => {
+      if (session === null) { notify(t('command.needSession'), false); return }
       if (busy) { notify(t('error.busy')); return }
       if (provider?.compact === true) onCompact()
       else sendText('/compact')
@@ -267,10 +469,10 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     if (row === undefined || hit === null) return
     let next
     let caret
-    if (row.name === 'goal') {
-      const prefix = goalPrefix(t)
-      next = text.slice(0, hit.start) + prefix + text.slice(hit.end)
-      caret = hit.start + prefix.length
+    const insert = row.insert ?? (row.name === 'goal' ? goalPrefix() : row.name === 'rename' ? '/rename ' : undefined)
+    if (insert !== undefined) {
+      next = text.slice(0, hit.start) + insert + text.slice(hit.end)
+      caret = hit.start + insert.length
     } else {
       const applied = applyToken(text, hit)
       next = applied.text
@@ -283,7 +485,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     dismissed.current = null
     launched.current = false
     setHighlight(0)
-    actions[row.name]()
+    actions[row.name]?.()
   }
   const pickModel = id => {
     onLaunch({ model: id })

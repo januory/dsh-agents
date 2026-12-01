@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
-import { IconCompactOutlineRegular, IconGoalOutlineRegular, IconPaperclipOutlineRegular, IconPlanOutlineRegular, MenuSurface, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCodeOutlineRegular, IconCompactOutlineRegular, IconEditOutlineRegular, IconGoalOutlineRegular, IconInfoOutlineRegular, IconPaperclipOutlineRegular, IconPlanOutlineRegular, IconSettingsOutlineRegular, IconSlidersTwoOutlineRegular, MenuSurface, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import css from './CommandPalette.module.css'
 
@@ -8,6 +8,11 @@ const GLYPHS = {
   goal: IconGoalOutlineRegular,
   plan: IconPlanOutlineRegular,
   compact: IconCompactOutlineRegular,
+  edit: IconEditOutlineRegular,
+  settings: IconSettingsOutlineRegular,
+  sliders: IconSlidersTwoOutlineRegular,
+  info: IconInfoOutlineRegular,
+  code: IconCodeOutlineRegular,
 }
 
 const optionId = index => `dag-command-option-${index}`

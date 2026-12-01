@@ -60,6 +60,7 @@
  * @property {(sessionId: string) => Promise<{ session: SessionSummary, events: TurnEvent[] }>} readTranscript
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
  * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string }[]>} [listModels]
+ * @property {() => Promise<{ name: string, description?: string, hint?: string }[]>} [listCommands] - native commands the CLI reports for this transport
  * @property {readonly string[]} [permissionModes]
  * @property {readonly string[]} [reasoningEfforts] - CLI-wide effort levels when models do not advertise their own
  * @property {readonly string[]} [commands] - slash commands the CLI accepts from this transport
