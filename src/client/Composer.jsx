@@ -100,7 +100,7 @@ function SendGlyph({ kind }) {
  * left and the model chip plus the round send button right. Both chips carry
  * the CLI's own options; empty means the CLI's own default.
  */
-export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
+export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, onRefreshModels, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
   const [text, setText] = useState(() => readDraft(draftKey))
   const [cwd, setCwd] = useState(initialCwd ?? '')
   const [modeOpen, setModeOpen] = useState(false)
@@ -722,7 +722,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                   setModelOpen(false)
                 }}
                 anchor={(
-                  <button type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel} onClick={() => setModelOpen(v => !v)}>
+                  <button type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel} onClick={() => { onRefreshModels?.(); setModelOpen(v => !v) }}>
                     <IconDataOutlineRegular size={16} className={css.modelIcon} />
                     <span className={css.chipLabel}>{efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel}</span>
                     <IconChevronDownOutlineRegular size={14} className={cx(css.chevron, modelOpen && css.chevronOpen)} />

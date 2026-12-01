@@ -33,7 +33,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, sidebar } = props
+  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const providers = useAgentProviders(s => s.list)
@@ -209,6 +209,7 @@ export function ConversationPage(props) {
       }}
       onStopTask={taskId => stopTask(taskId)}
       onQuit={() => session?.id === undefined ? { closed: false } : closeSession(source, session.id)}
+      onRefreshModels={() => refreshModels(source)}
       goal={goalState}
       onStop={() => { void cancel() }}
       onSend={request => send(source, { sessionId: session?.id, ...request })}

@@ -142,6 +142,10 @@ export class AgentCliController {
     return answer
   }
 
+  async refreshModels(provider) {
+    await this.loadModels(provider, true)
+  }
+
   async loadModels(provider, force) {
     const bucket = this.models.getSnapshot().byProvider[provider]
     if (bucket !== undefined && bucket.loaded && force !== true) return

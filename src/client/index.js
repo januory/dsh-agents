@@ -74,6 +74,7 @@ export function apply(ctx) {
     review: (provider, sessionId, cwd, target) => controller.review(provider, sessionId, cwd, target),
     command: (provider, sessionId, cwd, op, arg) => controller.command(provider, sessionId, cwd, op, arg),
     resumeSession: (provider, query) => controller.resumeSession(provider, query),
+    refreshModels: provider => controller.refreshModels(provider),
     goal: (provider, sessionId, op, objective) => controller.goal(provider, sessionId, op, objective),
     goalGet: (provider, sessionId) => controller.goalGet(provider, sessionId),
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),
