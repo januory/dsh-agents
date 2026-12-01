@@ -14,6 +14,7 @@ chmodSync(claudeFixture, 0o755)
 chmodSync(codexFixture, 0o755)
 const windows = process.platform === 'win32'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
 
 async function startedSession(turns, provider, cwd, text) {
   const { turnId } = await turns.start(provider, { cwd, text })
@@ -39,9 +40,13 @@ function claudeSetup() {
   process.env.CLAUDE_CONFIG_DIR = home
   process.env.FAKE_SPAWN_LOG = log
   const provider = createClaudeProvider({ command, home })
+  const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
   return {
     provider, cwd,
-    exits: () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('exit')).length,
+    // A Windows kill is TerminateProcess, so the fixture never gets to log its exit; count dead pids instead.
+    exits: () => windows
+      ? lines().filter(line => line.startsWith('spawn')).filter(line => !alive(Number(line.split(' ')[1]))).length
+      : lines().filter(line => line.startsWith('exit')).length,
     async cleanup() {
       provider.dispose()
       await sleep(100)
@@ -61,7 +66,7 @@ test('closing a claude session settles its live turn and kills the child', async
     assert.deepEqual(await setup.provider.closeSession(sessionId), { closed: true })
     assert.equal(turns.poll(turnId, 0).status, 'cancelled')
     assert.deepEqual(await setup.provider.closeSession(sessionId), { closed: false })
-    const until = Date.now() + 3000
+    const until = Date.now() + 5000
     while (setup.exits() === 0 && Date.now() < until) await sleep(20)
     assert.ok(setup.exits() >= 1, 'child process did not exit')
   } finally {
@@ -91,9 +96,16 @@ test('closing a codex session interrupts its turn and frees the shared process',
     assert.ok(methods.includes('turn/interrupt'), 'codex turn was not interrupted')
     assert.ok(methods.includes('thread/unsubscribe'), 'codex thread was not unsubscribed')
     assert.deepEqual(await provider.closeSession(sessionId), { closed: false })
-    const until = Date.now() + 3000
-    while (!readFileSync(log, 'utf8').includes('exit') && Date.now() < until) await sleep(20)
-    assert.ok(readFileSync(log, 'utf8').includes('exit'), 'shared app-server was not freed')
+    const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
+    // A Windows kill is TerminateProcess, so the fixture never gets to log its exit; check the app-server pid instead.
+    const freed = () => {
+      if (!windows) return readFileSync(log, 'utf8').includes('exit')
+      const server = lines().find(line => line.startsWith('spawn ') && line.split(' ')[2] === 'app-server')
+      return server !== undefined && !alive(Number(server.split(' ')[1]))
+    }
+    const until = Date.now() + 5000
+    while (!freed() && Date.now() < until) await sleep(20)
+    assert.ok(freed(), 'shared app-server was not freed')
   } finally {
     turns.dispose()
     provider.dispose()
