@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   IconChevronDownOutlineRegular, IconCloseFillRegular, IconDataOutlineRegular, IconPlusOutlineMedium, IconRefreshOutlineRegular, IconThinkOutlineMedium, ImageLightbox, Menu,
   PermissionIconAutoReviewMedium, PermissionIconFullAccessMedium, PermissionIconReadOnlyMedium, PermissionIconWorkspaceWriteMedium,
@@ -98,6 +99,40 @@ function SendGlyph({ kind }) {
   )
 }
 
+// CSS anchors stop tracking a sticky trigger when transcript content grows
+// above it, so the portaled menus anchor to a fixed proxy at the trigger's
+// viewport rect instead.
+function MenuAnchorProxy({ chip, container, active, anchor }) {
+  const sync = useCallback(() => {
+    const target = chip.current
+    const proxy = anchor.current
+    if (target === null || proxy === null) return
+    const rect = target.getBoundingClientRect()
+    proxy.style.top = `${rect.top}px`
+    proxy.style.left = `${rect.left}px`
+    proxy.style.width = `${rect.width}px`
+    proxy.style.height = `${rect.height}px`
+  }, [chip, anchor])
+  // The composer can reflow without resizing its own box; re-measure on every render while open.
+  useLayoutEffect(() => {
+    if (active) sync()
+  })
+  useLayoutEffect(() => {
+    if (!active) return
+    sync()
+    const observer = new ResizeObserver(sync)
+    if (container.current !== null) observer.observe(container.current)
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, { capture: true, passive: true })
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, { capture: true })
+    }
+  }, [active, sync, container])
+  return createPortal(<div ref={anchor} aria-hidden="true" className={css.anchorProxy} />, document.body)
+}
+
 /**
  * Message composer for a foreign CLI session, laid out like the dsh composer:
  * a new session carries the workspace chip above the card, the mode chip sits
@@ -124,6 +159,11 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
   const dragDepth = useRef(0)
   const composing = useRef(false)
   const area = useRef(null)
+  const root = useRef(null)
+  const modeChip = useRef(null)
+  const modelChip = useRef(null)
+  const modeAnchor = useRef(null)
+  const modelAnchor = useRef(null)
   const held = useRef(attachments)
   held.current = attachments
   const release = item => URL.revokeObjectURL(item.url)
@@ -497,7 +537,9 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
   }
 
   return (
-    <div className={cx(css.root, hero && css.hero)}>
+    <div ref={root} className={cx(css.root, hero && css.hero)}>
+      <MenuAnchorProxy chip={modeChip} container={root} active={modeOpen} anchor={modeAnchor} />
+      <MenuAnchorProxy chip={modelChip} container={root} active={modelOpen} anchor={modelAnchor} />
       <div className={css.stack}>
         {isNew && (
           <div className={css.workspaceRow}>
@@ -670,13 +712,15 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                 align="start"
                 side="top"
                 portal
+                anchorRef={modeAnchor}
+                returnFocus={() => modeChip.current}
                 listClassName={css.menu}
                 onSelect={id => {
                   onLaunch({ permissionMode: id === '__default' ? '' : id })
                   setModeOpen(false)
                 }}
                 anchor={(
-                  <button type="button" className={css.chip} aria-label={t('mode.label')} aria-haspopup="menu" aria-expanded={modeOpen} disabled={blocked} onClick={() => setModeOpen(v => !v)}>
+                  <button ref={modeChip} type="button" className={css.chip} aria-label={t('mode.label')} aria-haspopup="menu" aria-expanded={modeOpen} disabled={blocked} onClick={() => setModeOpen(v => !v)}>
                     <span className={css.chipIcon} aria-hidden><ModeGlyph size={16} /></span>
                     <span className={css.chipLabel}>{modeLabel(permissionMode, t)}</span>
                     <IconChevronDownOutlineRegular size={14} className={cx(css.chevron, modeOpen && css.chevronOpen)} />
@@ -714,6 +758,8 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                 align="end"
                 side="top"
                 portal
+                anchorRef={modelAnchor}
+                returnFocus={() => modelChip.current}
                 dense
                 maxVisibleRows={10}
                 submenuBackLabel={t('menu.back')}
@@ -726,7 +772,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                   setModelOpen(false)
                 }}
                 anchor={(
-                  <button type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel} onClick={() => { onRefreshModels?.(); setModelOpen(v => !v) }}>
+                  <button ref={modelChip} type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel} onClick={() => { onRefreshModels?.(); setModelOpen(v => !v) }}>
                     <IconDataOutlineRegular size={16} className={css.modelIcon} />
                     <span className={css.chipLabel}>{efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel}</span>
                     <IconChevronDownOutlineRegular size={14} className={cx(css.chevron, modelOpen && css.chevronOpen)} />
