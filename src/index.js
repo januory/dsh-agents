@@ -95,11 +95,14 @@ export function apply(ctx, config) {
     return value
   }
 
+  function supportsPermissionMode(provider, mode) {
+    return (provider.permissionModes ?? []).includes(mode) || (provider.permissionAliases ?? []).includes(mode)
+  }
+
   function launchOptions(provider, requested) {
     const stored = providerSettings(readState(), provider.id)
     const options = { ...stored, ...(requested ?? {}) }
-    const modes = provider.permissionModes ?? []
-    if (options.permissionMode !== '' && !modes.includes(options.permissionMode)) {
+    if (options.permissionMode !== '' && !supportsPermissionMode(provider, options.permissionMode)) {
       throw new Error(`agent-cli: ${provider.id} does not support permission mode "${options.permissionMode}"`)
     }
     return options
@@ -456,9 +459,8 @@ export function apply(ctx, config) {
         for (const provider of registry.list()) {
           const value = incoming[provider.id]
           if (value === undefined) continue
-          const modes = provider.permissionModes ?? []
           const permissionMode = typeof value.permissionMode === 'string' ? value.permissionMode : ''
-          if (permissionMode !== '' && !modes.includes(permissionMode)) throw new Error(`agent-cli: ${provider.id} does not support permission mode "${permissionMode}"`)
+          if (permissionMode !== '' && !supportsPermissionMode(provider, permissionMode)) throw new Error(`agent-cli: ${provider.id} does not support permission mode "${permissionMode}"`)
           state.settings.providers[provider.id] = {
             permissionMode,
             model: typeof value.model === 'string' ? value.model.trim() : '',

@@ -9,7 +9,24 @@ import { codexItemToEvent, codexThreadSummary, mergeCodexTasks, tasksFromCodexIt
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
-const PERMISSION_MODES = ['untrusted', 'on-request', 'never']
+const PERMISSION_MODES = ['ask-for-approval', 'approve-for-me', 'full-access', 'read-only']
+const PERMISSION_OVERRIDES = {
+  'ask-for-approval': { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+  'approve-for-me': { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' },
+  'full-access': { sandbox: 'danger-full-access', approvalPolicy: 'never' },
+  'read-only': { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+}
+// Approval-only ids saved before the permission-profile picker stay launchable.
+const PERMISSION_ALIASES = {
+  untrusted: { approvalPolicy: 'untrusted' },
+  'on-request': { approvalPolicy: 'on-request' },
+  never: { approvalPolicy: 'never' },
+}
+const SANDBOX_POLICIES = {
+  'read-only': { type: 'readOnly' },
+  'workspace-write': { type: 'workspaceWrite' },
+  'danger-full-access': { type: 'dangerFullAccess' },
+}
 const LIST_PAGE = 200
 const LIST_MAX_PAGES = 10
 const ITEMS_PAGE = 500
@@ -83,9 +100,23 @@ const COMMANDS = [
   ['subagents', "switch between this session's subagents"],
 ].map(([name, description]) => ({ name, description }))
 
+function permissionOverrides(options) {
+  return PERMISSION_OVERRIDES[options?.permissionMode] ?? PERMISSION_ALIASES[options?.permissionMode]
+}
+
 function launchParams(options) {
+  const params = { ...permissionOverrides(options) }
+  if (options?.model) params.model = options.model
+  return params
+}
+
+// thread/resume drops permission overrides on Codex 0.172; per-turn params are honored.
+function turnParams(options) {
+  const overrides = permissionOverrides(options) ?? {}
   const params = {}
-  if (options?.permissionMode) params.approvalPolicy = options.permissionMode
+  if (overrides.approvalPolicy !== undefined) params.approvalPolicy = overrides.approvalPolicy
+  if (overrides.approvalsReviewer !== undefined) params.approvalsReviewer = overrides.approvalsReviewer
+  if (overrides.sandbox !== undefined) params.sandboxPolicy = SANDBOX_POLICIES[overrides.sandbox]
   if (options?.model) params.model = options.model
   return params
 }
@@ -366,6 +397,7 @@ export function createCodexProvider(config) {
     id: 'codex',
     label: 'Codex',
     permissionModes: PERMISSION_MODES,
+    permissionAliases: Object.keys(PERMISSION_ALIASES),
     commands: ['goal', 'compact', 'rename', 'model', 'permissions', 'status'],
 
     async detect() {
@@ -441,6 +473,7 @@ export function createCodexProvider(config) {
       const rpc = await ensure()
       if (!existsSync(request.cwd)) throw new Error(`codex: working directory does not exist: ${request.cwd}`)
       const overrides = launchParams(request.options)
+      const perTurn = turnParams(request.options)
       let thread
       if (request.sessionId !== undefined) {
         const response = await rpc.request('thread/resume', { threadId: request.sessionId, excludeTurns: true, ...overrides }, { timeoutMs: 60_000 })
@@ -605,7 +638,7 @@ export function createCodexProvider(config) {
       let steerCount = 0
       try {
         // app-server streams no reasoning summaries unless a turn asks; display-only override.
-        const response = await rpc.request('turn/start', { threadId, input: userInput(request), clientUserMessageId: `${turnKey}:user`, effort: request.options?.effort || null, cwd: request.cwd, summary: 'auto' }, { timeoutMs: 60_000 })
+        const response = await rpc.request('turn/start', { threadId, input: userInput(request), clientUserMessageId: `${turnKey}:user`, effort: request.options?.effort || null, cwd: request.cwd, summary: 'auto', ...perTurn }, { timeoutMs: 60_000 })
         turnId = response.turn?.id
         if (turnId !== undefined) turnIds.set(threadId, turnId)
       } catch (error) {

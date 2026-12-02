@@ -32,6 +32,7 @@ function setup() {
   return {
     dir, home, cwd, provider, turns,
     servers: () => lines().filter(l => l.startsWith('spawn') && l.endsWith(' app-server')).length,
+    requests: () => lines().filter(l => l.startsWith('{')).map(l => JSON.parse(l)),
     exits: () => windows
       ? lines().filter(l => l.startsWith('spawn') && l.endsWith(' app-server')).filter(l => !alive(Number(l.split(' ')[1]))).length
       : lines().filter(l => l.startsWith('exit')).length,
@@ -91,6 +92,62 @@ test('codex resolves by name, detects, and serves turns through one app-server',
     const until = Date.now() + 5000
     while (s.exits() === 0 && Date.now() < until) await sleep(20)
     assert.equal(s.exits(), 1)
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('codex permission modes reach both thread start and each turn', async () => {
+  const s = setup()
+  try {
+    const expected = {
+      'ask-for-approval': { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+      'approve-for-me': { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' },
+      'full-access': { sandbox: 'danger-full-access', approvalPolicy: 'never' },
+      'read-only': { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+    }
+    const sandboxPolicies = {
+      'read-only': { type: 'readOnly' },
+      'workspace-write': { type: 'workspaceWrite' },
+      'danger-full-access': { type: 'dangerFullAccess' },
+    }
+    let firstSession
+    for (const mode of Object.keys(expected)) {
+      const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: mode, options: { permissionMode: mode } })
+      const done = await waitStatus(s.turns, turnId, ['done'])
+      firstSession ??= done.sessionId
+    }
+    const seen = s.requests().filter(request => request.method === 'thread/start').map(request => {
+      const out = { sandbox: request.params.sandbox, approvalPolicy: request.params.approvalPolicy }
+      if (request.params.approvalsReviewer !== undefined) out.approvalsReviewer = request.params.approvalsReviewer
+      return out
+    })
+    assert.deepEqual(seen, Object.values(expected))
+    const perTurn = s.requests().filter(request => request.method === 'turn/start').map(request => {
+      const out = { approvalPolicy: request.params.approvalPolicy, sandboxPolicy: request.params.sandboxPolicy }
+      if (request.params.approvalsReviewer !== undefined) out.approvalsReviewer = request.params.approvalsReviewer
+      return out
+    })
+    assert.deepEqual(perTurn, Object.values(expected).map(preset => {
+      const out = { approvalPolicy: preset.approvalPolicy, sandboxPolicy: sandboxPolicies[preset.sandbox] }
+      if (preset.approvalsReviewer !== undefined) out.approvalsReviewer = preset.approvalsReviewer
+      return out
+    }))
+
+    const resumed = await s.turns.start(s.provider, { cwd: s.cwd, sessionId: firstSession, text: 'switch', options: { permissionMode: 'full-access' } })
+    await waitStatus(s.turns, resumed.turnId, ['done'])
+    const switched = s.requests().filter(request => request.method === 'turn/start').at(-1)
+    assert.equal(switched.params.approvalPolicy, 'never')
+    assert.deepEqual(switched.params.sandboxPolicy, { type: 'dangerFullAccess' })
+
+    const legacy = await s.turns.start(s.provider, { cwd: s.cwd, text: 'legacy', options: { permissionMode: 'on-request' } })
+    await waitStatus(s.turns, legacy.turnId, ['done'])
+    const lastStart = s.requests().filter(request => request.method === 'thread/start').at(-1)
+    const lastTurn = s.requests().filter(request => request.method === 'turn/start').at(-1)
+    assert.equal(lastStart.params.approvalPolicy, 'on-request')
+    assert.equal(lastStart.params.sandbox, undefined)
+    assert.equal(lastTurn.params.approvalPolicy, 'on-request')
+    assert.equal(lastTurn.params.sandboxPolicy, undefined)
   } finally {
     s.cleanup()
   }
