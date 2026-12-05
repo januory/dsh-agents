@@ -136,6 +136,13 @@ test('codex items map to the normalized model', () => {
   assert.deepEqual(codexItemToEvent({ type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hi' }] }, 1, true), { id: 'u', type: 'user', ts: 1, text: 'hi' })
   assert.equal(codexItemToEvent({ type: 'userMessage', id: 'u', clientId: 'turn1:user', content: [{ type: 'text', text: 'hi' }] }, 1, true).id, 'turn1:user')
   assert.equal(codexItemToEvent({ type: 'agentMessage', id: 'a', text: 'yo', phase: null }, 1, false).done, false)
+  assert.deepEqual(codexItemToEvent({ type: 'agentMessage', id: 'call_q', text: 'allow?\n- yes\n- no', delivery: 'async', phase: 'final_answer', questions: [{ title: 'allow?', options: ['yes', 'no'] }] }, 2, true), {
+    id: 'call_q', type: 'question', ts: 2, async: true,
+    questions: [{ key: 'call_q:0', question: 'allow?', multiSelect: false, options: [{ label: 'yes' }, { label: 'no' }] }],
+    status: 'running',
+  })
+  assert.deepEqual(codexItemToEvent({ type: 'agentMessage', id: 'call_free', delivery: 'async', questions: [{ title: 'why?' }] }, 3, true).questions[0].options, [])
+  assert.equal(codexItemToEvent({ type: 'agentMessage', id: 'a2', text: 'plain', delivery: 'async' }, 1, true).type, 'assistant')
   assert.equal(codexItemToEvent({ type: 'reasoning', id: 'r', summary: ['s'], content: ['c'] }, 1, true).text, 's\n\nc')
   const cmd = codexItemToEvent({ type: 'commandExecution', id: 'c', command: 'ls', cwd: '/p', status: 'completed', aggregatedOutput: 'x', exitCode: 0, durationMs: 5 }, 1, true)
   assert.equal(cmd.name, 'Bash')

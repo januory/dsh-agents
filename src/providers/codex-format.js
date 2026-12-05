@@ -133,8 +133,24 @@ export function codexItemToEvent(item, ts, done) {
       // matching it here lets a reopen mid-turn merge instead of duplicate it.
       return { id: item.clientId ?? id, type: 'user', ts, text, ...(imageCount > 0 ? { imageCount } : {}) }
     }
-    case 'agentMessage':
+    case 'agentMessage': {
+      if (item.delivery === 'async' && Array.isArray(item.questions) && item.questions.length > 0) {
+        return {
+          id,
+          type: 'question',
+          ts,
+          async: true,
+          questions: item.questions.map((question, index) => ({
+            key: `${id}:${index}`,
+            question: question.title ?? '',
+            multiSelect: false,
+            options: (question.options ?? []).map(label => ({ label })),
+          })),
+          status: 'running',
+        }
+      }
       return { id, type: 'assistant', ts, text: item.text ?? '', done, commentary: item.phase === 'commentary' }
+    }
     case 'reasoning': {
       const text = [...(item.summary ?? []), ...(item.content ?? [])].filter(Boolean).join('\n\n')
       return { id, type: 'thinking', ts, text, done }

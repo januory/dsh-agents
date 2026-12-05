@@ -15,7 +15,7 @@
  * @property {string} id - stable across streaming updates of the same item
  * @property {number} [seq] - assigned by the turn manager for live events
  * @property {number} ts
- * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'error'|'approval'|'meta'} type
+ * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'error'|'approval'|'question'|'meta'} type
  * @property {string} [text]
  * @property {boolean} [done]
  * @property {string} [name] - tool name
@@ -28,6 +28,9 @@
  * @property {object} [usage]
  * @property {string} [requestId] - approval request identity
  * @property {string[]} [options] - approval decisions the CLI accepts
+ * @property {object[]} [questions] - question prompts with selectable options
+ * @property {boolean} [async] - the question accepts a normal message instead of a live answer
+ * @property {string[][]} [answers] - answers a resolved question received
  * @property {string} [decision]
  * @property {string} [message]
  * @property {string} [model]

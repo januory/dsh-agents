@@ -270,9 +270,10 @@ function CompactItem({ t }) {
   return <div className={css.compactRow}>{t('turn.compact')}</div>
 }
 
-const QuestionItem = memo(function QuestionItem({ event, t, onQuestion }) {
+const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice }) {
   const questions = event.questions ?? []
-  const pending = event.status === 'running'
+  const [sent, setSent] = useState(null)
+  const pending = event.async === true ? sent === null : event.status === 'running'
   const [selected, setSelected] = useState(() => questions.map(() => []))
   const [custom, setCustom] = useState(() => questions.map(() => ''))
   const answersFor = i => {
@@ -289,7 +290,15 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion }) {
     }))
     if (!questions[i].multiSelect) setCustom(prev => prev.map((c, j) => (j === i ? '' : c)))
   }
-  const submit = answers => { if (pending) onQuestion(event.requestId, answers) }
+  const submit = async answers => {
+    if (!pending) return
+    if (event.async !== true) { onQuestion(event.requestId, answers); return }
+    const text = answers.map(list => list.join(', ')).filter(answer => answer !== '').join('\n')
+    if (text.trim() === '' || onChoice === undefined) return
+    const answer = await onChoice(text)
+    if (answer?.ok === false) return
+    setSent(answers.map(list => list.join(', ')))
+  }
   return (
     <div className={cx(css.question, !pending && css.questionResolved)} role={pending ? 'alertdialog' : undefined} aria-label={t('question.title')}>
       {questions.map((q, i) => (
@@ -334,26 +343,26 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion }) {
       {pending ? (
         <div className={css.questionFooter}>
           <Button variant="primary" size="sm" disabled={!complete} onClick={() => submit(questions.map((q, i) => answersFor(i)))}>{t('question.submit')}</Button>
-          <Button variant="outline" size="sm" onClick={() => submit(questions.map(() => []))}>{t('question.skip')}</Button>
+          {event.async !== true && <Button variant="outline" size="sm" onClick={() => submit(questions.map(() => []))}>{t('question.skip')}</Button>}
         </div>
       ) : (
         <div className={css.questionAnswered}>
-          {(event.answers ?? []).map((list, i) => (list ?? []).length > 0 && <Tag key={i} tone="quiet">{list.join(', ')}</Tag>)}
-          {(event.answers ?? []).every(list => (list ?? []).length === 0) && <span className={css.muted}>{t('question.skipped')}</span>}
+          {(event.async === true ? sent ?? [] : event.answers ?? []).map((list, i) => (list ?? []).length > 0 && <Tag key={i} tone="quiet">{list.join(', ')}</Tag>)}
+          {event.async !== true && (event.answers ?? []).every(list => (list ?? []).length === 0) && <span className={css.muted}>{t('question.skipped')}</span>}
         </div>
       )}
     </div>
   )
 })
 
-export function TranscriptItem({ event, t, task, onAnswer, onQuestion }) {
+export function TranscriptItem({ event, t, task, onAnswer, onQuestion, onChoice }) {
   switch (event.type) {
     case 'user': return <UserItem event={event} t={t} />
     case 'assistant': return <AssistantItem event={event} t={t} />
     case 'thinking': return <ThinkingItem event={event} t={t} />
     case 'tool': return <ToolItem event={event} t={t} task={task} />
     case 'approval': return <ApprovalItem event={event} t={t} onAnswer={onAnswer} />
-    case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} />
+    case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
     case 'error': return <ErrorItem event={event} />
     case 'turn': return event.reason === 'compact' ? <CompactItem t={t} /> : null
     default: return null
@@ -377,7 +386,7 @@ function TurnProcessHeader({ open, duration, t, onToggle }) {
   )
 }
 
-export function Transcript({ events, limit, t, tasks, live, onAnswer, onQuestion, onEarlier }) {
+export function Transcript({ events, limit, t, tasks, live, onAnswer, onQuestion, onChoice, onEarlier }) {
   const start = Math.max(0, events.length - limit)
   const shown = events.slice(start)
   const byTool = new Map()
@@ -385,7 +394,7 @@ export function Transcript({ events, limit, t, tasks, live, onAnswer, onQuestion
   const [manual, setManual] = useState({})
   const turns = groupTurns(shown)
   const rows = []
-  const item = event => <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)}><TranscriptItem event={event} t={t} task={byTool.get(event.id)} onAnswer={onAnswer} onQuestion={onQuestion} /></div>
+  const item = event => <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)}><TranscriptItem event={event} t={t} task={byTool.get(event.id)} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} /></div>
   turns.forEach((turn, i) => {
     const isLast = i === turns.length - 1
     const turnLive = isLast && live === true

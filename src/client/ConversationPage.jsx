@@ -276,7 +276,7 @@ export function ConversationPage(props) {
                       ) : (
                         <>
                           {session?.hasEarlier && <div className={css.truncated}>{t('page.truncated')}</div>}
-                          <Transcript events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} onAnswer={answer} onQuestion={answerQuestion} onEarlier={showEarlier} />
+                          <Transcript events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onEarlier={showEarlier} />
                         </>
                       )}
                   {transcript.turn !== null && transcript.turn.status !== 'done' && (
