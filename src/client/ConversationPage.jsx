@@ -74,16 +74,15 @@ export function ConversationPage(props) {
   useEffect(() => {
     if (turnStatus === undefined || !isLive(turnStatus)) refreshGoal()
   }, [turnStatus, refreshGoal])
-  // A goal is persisted mid-turn and keeps the turn live, so the settle
-  // refresh alone never runs while the goal loop is going.
   const turnLive = turnStatus !== undefined && isLive(turnStatus)
+  const tailing = transcript.tailing === true
   useEffect(() => {
-    if (!turnLive) return
+    if (!turnLive && !tailing) return
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') refreshGoal()
-    }, 3000)
+    }, turnLive ? 3000 : 1500)
     return () => clearInterval(timer)
-  }, [turnLive, refreshGoal])
+  }, [turnLive, tailing, refreshGoal])
   const conversationRef = useRef(null)
   const seatRef = useRef(null)
   const panelRef = useRef(null)

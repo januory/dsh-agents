@@ -11,6 +11,9 @@ const APPROVAL_POLL_MS = 600
 const LIST_REFRESH_MS = 4_000
 const ACTIVE_REFRESH_MS = 2_000
 const TASK_REFRESH_MS = 1_500
+const TAIL_POLL_MS = 1_500
+const TAIL_QUIET_READS = 5
+const TAIL_MAX_READS = 20
 const MAX_RENDERED_EVENTS = 300
 
 export const SOURCES = ['dsh', 'claude', 'codex']
@@ -61,6 +64,7 @@ export class AgentCliController {
       tasks: [],
       clearedTasks: [],
       usage: null,
+      tailing: false,
     })
     this.settings = createSnapshotStore({ providers: {}, loaded: false, error: null })
     this.sidebar = createSidebarStore()
@@ -69,6 +73,7 @@ export class AgentCliController {
     this.listTimer = undefined
     this.activeTimer = undefined
     this.taskTimer = undefined
+    this.tailTimer = undefined
     this.taskPolling = false
     this.pollSeq = 0
     this.pollRetries = 0
@@ -111,6 +116,7 @@ export class AgentCliController {
     this.#stopPolling()
     this.#stopListWatcher()
     this.#stopTaskWatch()
+    this.#stopTail()
   }
 
   bucket(provider) {
@@ -306,6 +312,7 @@ export class AgentCliController {
     }
     const key = transcriptKey(provider, sessionId)
     this.#stopPolling()
+    this.#stopTail()
     this.transcript.set({
       key,
       provider,
@@ -719,20 +726,43 @@ export class AgentCliController {
     this.#ensureTaskWatch()
   }
 
-  async #refreshTranscriptEvents() {
+  async #refreshTranscriptEvents(reads = 0, quiet = 0) {
     const state = this.transcript.getSnapshot()
     if (state.provider === null || state.session?.id === undefined) return
     // While a turn is live its own poll streams events; re-reading disk here
     // would duplicate them under different ids. Only refresh once it settled.
-    if (state.turn !== null && isLive(state.turn.status)) return
+    if (state.turn !== null && isLive(state.turn.status)) { this.#stopTail(); return }
     const key = state.key
     const answer = await this.call('transcript', state.provider, state.session.id)
     if (this.disposed || this.transcript.getSnapshot().key !== key || !answer.ok) return
+    const grew = answer.events.length !== this.transcript.getSnapshot().events.length
     this.transcript.update(d => {
       d.events = answer.events
       d.index = Object.fromEntries(answer.events.map((event, at) => [event.id, at]))
       d.usage = answer.usage ?? d.usage
     })
+    // The CLI keeps working after its turn settles — a background task wakes it,
+    // it verifies the result, and only then does the turn's last word and any
+    // goal outcome land. The task signature flips seconds before that, so keep
+    // reading until the transcript stops growing.
+    if (reads >= TAIL_MAX_READS || (!grew && quiet >= TAIL_QUIET_READS)) { this.#stopTail(); return }
+    this.#armTail(reads + 1, grew ? 0 : quiet + 1)
+  }
+
+  #armTail(reads, quiet) {
+    this.transcript.update(d => { d.tailing = true })
+    if (this.tailTimer !== undefined) clearTimeout(this.tailTimer)
+    this.tailTimer = setTimeout(() => {
+      this.tailTimer = undefined
+      if (document.visibilityState === 'visible') void this.#refreshTranscriptEvents(reads, quiet)
+      else this.#armTail(reads, quiet)
+    }, TAIL_POLL_MS)
+  }
+
+  #stopTail() {
+    if (this.tailTimer !== undefined) clearTimeout(this.tailTimer)
+    this.tailTimer = undefined
+    this.transcript.update(d => { d.tailing = false })
   }
 
   #ensureTaskWatch() {
