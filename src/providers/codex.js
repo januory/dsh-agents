@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { capture, expandHome, resolveCommand } from './cli.js'
+import { capture, expandHome, resolveCommand, versionOf } from './cli.js'
 import { tailText } from './files.js'
 import { JsonRpcClient } from './jsonrpc.js'
 import { codexItemToEvent, codexThreadSummary, mergeCodexTasks, tasksFromCodexItems } from './codex-format.js'
@@ -48,7 +48,7 @@ const COMMANDS = [
   ['approve', 'approve one retry of a recent auto-review denial'],
   ['memories', 'configure memory use and generation'],
   ['skills', 'use skills to improve how Codex performs specific tasks'],
-  ['import', 'import setup, this project, and recent chats from Claude Code'],
+  ['import', 'import setup, this project, and recent chats from Claude'],
   ['hooks', 'view and manage lifecycle hooks'],
   ['review', 'review my current changes and find issues'],
   ['rename', 'rename the current thread'],
@@ -404,7 +404,7 @@ export function createCodexProvider(config) {
       const command = resolveCommand(commandName)
       if (command === undefined) return { available: false, command: commandName, error: `"${commandName}" was not found on PATH` }
       try {
-        const version = await capture(command, ['--version'])
+        const version = versionOf(await capture(command, ['--version']))
         let authenticated
         try {
           const rpc = await ensure()

@@ -62,7 +62,7 @@ test('codex resolves by name, detects, and serves turns through one app-server',
     const detected = await s.provider.detect()
     assert.equal(detected.available, true, detected.error)
     assert.equal(detected.command, join(s.dir, windows ? 'fake-codex.cmd' : 'fake-codex'))
-    assert.equal(detected.version, 'codex-cli 0.0.0-fake')
+    assert.equal(detected.version, '0.0.0-fake')
     assert.equal(detected.authenticated, true)
     assert.deepEqual(await s.provider.listModels(), [{ id: 'fake-codex', label: 'Fake Codex', description: undefined, efforts: ['low', 'medium'], defaultEffort: 'medium' }])
     assert.equal(s.servers(), 1)

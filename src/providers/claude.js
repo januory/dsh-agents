@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines } from './cli.js'
+import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines, versionOf } from './cli.js'
 import { headTail, readRange, tailRecords, tailText } from './files.js'
 import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
 import { messageOf } from '../remote.js'
@@ -741,7 +741,7 @@ export function createClaudeProvider(config) {
 
   return {
     id: 'claude',
-    label: 'Claude Code',
+    label: 'Claude',
     permissionModes: PERMISSION_MODES,
     // Proven against the CLI: /goal, /compact and /rename parse from stream-json input; /plan reports unavailable in print mode.
     commands: ['goal', 'compact', 'rename'],
@@ -751,7 +751,7 @@ export function createClaudeProvider(config) {
       const command = resolveCommand(commandName)
       if (command === undefined) return { available: false, command: commandName, error: `"${commandName}" was not found on PATH` }
       try {
-        const version = await capture(command, ['--version'])
+        const version = versionOf(await capture(command, ['--version']))
         return { available: true, command, version }
       } catch (error) {
         return { available: false, command, error: messageOf(error) }

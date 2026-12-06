@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, sep } from 'node:path'
-import { capture, resolveCommand, spawnLines } from '../src/providers/cli.js'
+import { capture, resolveCommand, spawnLines, versionOf } from '../src/providers/cli.js'
 
 const windows = process.platform === 'win32'
 const exe = name => windows ? `${name}.exe` : name
@@ -98,6 +98,13 @@ test('a relative path resolves against the working directory', () => {
     process.chdir(cwd)
     s.cleanup()
   }
+})
+
+test('the version probe keeps the number and drops the product name around it', () => {
+  assert.equal(versionOf('2.1.332 (Claude Code)'), '2.1.332')
+  assert.equal(versionOf('codex-cli 0.173.0'), '0.173.0')
+  assert.equal(versionOf('v1.2.3-rc.1+build5'), 'v1.2.3-rc.1+build5')
+  assert.equal(versionOf('nightly build'), 'nightly build')
 })
 
 test('Windows tries PATHEXT in order and never the extensionless npm sh shim', { skip: !windows }, () => {

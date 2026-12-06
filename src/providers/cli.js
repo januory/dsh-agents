@@ -154,7 +154,17 @@ export function spawnLines(spec) {
 }
 
 /**
- * Run a command to completion and capture stdout (for `--version` probes).
+ * Claude appends its product name to `--version` and Codex prefixes its package
+ * name; the card already says which CLI it is, so only the number is kept. A
+ * line with no version-like token comes back untouched.
+ */
+export function versionOf(output) {
+  const text = output.trim()
+  return /(?:^|\s)v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)*/.exec(text)?.[0].trim() ?? text
+}
+
+/**
+ * Run a command to completion and capture stdout.
  * @param {string} command
  * @param {string[]} args
  * @param {number} timeoutMs
