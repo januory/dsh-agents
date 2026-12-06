@@ -1,8 +1,10 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { unwrap } from '../remote.js'
 import { createSidebarStore } from './sidebarStore.js'
-export { isLive } from './live.js'
+import { isLive } from './live.js'
 import { selectOpenWindow } from './transcript-window.js'
+
+export { isLive }
 
 const TURN_POLL_MS = 250
 const APPROVAL_POLL_MS = 600
