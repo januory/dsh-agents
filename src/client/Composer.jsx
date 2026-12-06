@@ -276,8 +276,14 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     const answer = onSend({ text: value, cwd: isNew ? cwd : undefined, options: { permissionMode, model, effort }, ...(images.length > 0 ? { images } : {}) })
     setText('')
     writeDraft(draftKey, '')
-    // Keep the thumbnails if the send failed so the same images can go again.
-    void Promise.resolve(answer).then(result => { if (result?.ok !== false) clearAttachments() })
+    void Promise.resolve(answer).then(result => {
+      // Keep the thumbnails and the words if the send failed, so neither has to
+      // be retyped; a draft typed while it was in flight still wins.
+      if (result?.ok !== false) { clearAttachments(); return }
+      if ((area.current?.value ?? '') !== '') return
+      setText(value)
+      writeDraft(draftKey, value)
+    })
     return answer
   }
   const runGoal = async claim => {
@@ -302,11 +308,13 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     goalChanged()
   }
   const goalChanged = () => onGoalChanged?.()
-  const goalSet = objective => {
-    if (busy) { notify(t('error.busy')); return Promise.resolve({ ok: false, error: 'busy' }) }
+  const goalSet = async objective => {
     if (provider?.goal !== true) {
-      void Promise.resolve(sendText(`/goal ${objective}`)).then(goalChanged)
-      return Promise.resolve({ ok: true })
+      // No busy gate: a running turn takes the command as a steer and the CLI
+      // runs it as the next turn, so the edit lands without dropping the turn.
+      const answer = await sendText(`/goal ${objective}`)
+      if (answer?.ok !== false) goalChanged()
+      return answer
     }
     return Promise.resolve(onGoal('set', objective)).then(answer => {
       if (answer?.ok !== false) goalChanged()
@@ -314,7 +322,6 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     })
   }
   const goalClear = () => {
-    if (busy) { notify(t('error.busy')); return Promise.resolve({ ok: false, error: 'busy' }) }
     if (provider?.goal !== true) {
       void Promise.resolve(sendText('/goal clear')).then(goalChanged)
       return Promise.resolve({ ok: true })
