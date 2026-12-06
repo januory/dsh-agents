@@ -79,10 +79,15 @@ const ensurePanel = async () => {
   await page.locator('[data-tasks-panel]').waitFor({ timeout: 5000 })
 }
 
+let productTitle = ''
+let foreignTitle = ''
+
 await step('load', async () => {
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await switcher().waitFor({ timeout: 60_000 })
   await page.waitForTimeout(1500)
+  // dsh owns the tab title until a foreign session opens; keep its product half.
+  productTitle = (await page.evaluate(() => document.title)).split(' — ').at(-1)
   const notice = page.getByRole('button', { name: /^(继续|Continue)$/ })
   if (await notice.count() > 0) {
     await notice.first().click()
@@ -126,6 +131,14 @@ await step('open-transcript', async () => {
   if (dy > 1) throw new Error(`disclosure icon/title misaligned by ${dy}px`)
   await shot('ui-03-claude-transcript')
   console.log('  transcript items rendered:', await page.locator('[class*="dag-transcript"] > *').count())
+})
+
+await step('tab-title', async () => {
+  const title = await page.evaluate(() => document.title)
+  if (!title.endsWith(` — ${productTitle}`)) throw new Error(`tab title "${title}" lost the product title "${productTitle}"`)
+  if (title === productTitle) throw new Error('an open session did not lead the tab title')
+  foreignTitle = title
+  console.log('  tab title:', title)
 })
 
 await step('turn-fold', async () => {
@@ -1373,6 +1386,9 @@ await step('switch-back-dsh', async () => {
   })
   console.log('  shipped rows:', shipped, 'foreign rows:', foreign, 'label hidden:', labelHidden)
   if (foreign !== 0 || !labelHidden) throw new Error('dsh region not restored cleanly')
+  const handed = await page.evaluate(() => document.title)
+  if (handed === foreignTitle) throw new Error(`the tab kept the foreign session title: ${handed}`)
+  console.log('  tab title after handing back:', handed)
   await shot('ui-08-back-dsh')
 })
 

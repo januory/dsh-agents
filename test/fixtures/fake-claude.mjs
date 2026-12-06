@@ -4,6 +4,11 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 
+if (process.argv.includes('--version')) {
+  process.stdout.write('0.0.0-fake\n')
+  process.exit(0)
+}
+
 const home = process.env.CLAUDE_CONFIG_DIR
 const cwd = process.cwd()
 const resume = process.argv.find(a => a.startsWith('--resume='))?.slice('--resume='.length)

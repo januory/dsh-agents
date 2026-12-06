@@ -8,6 +8,7 @@ import { TasksPanel } from './Tasks.jsx'
 import { RightSidebar } from './RightSidebar.jsx'
 import { SidebarExpandButton } from './SidebarExpandButton.jsx'
 import { isLive, workspaceOptions } from './controller.js'
+import { browserTitle, productTitleOf } from './document-title.js'
 import { SIDEBAR_AUTO_FULLSCREEN, clampWidth } from './sidebar.js'
 import css from './ConversationPage.module.css'
 
@@ -53,6 +54,26 @@ export function ConversationPage(props) {
   const scrollRef = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
   const [atTail, setAtTail] = useState(true)
+  // dsh writes the tab title for its own conversation, so take it over only
+  // while a foreign session is open and hand it back the moment we let go.
+  const baseTitle = useRef('')
+  const ownTitle = useRef(null)
+  useEffect(() => {
+    // dsh's own title effect runs before this one mounts, so what is already
+    // there is the product title it falls back to.
+    baseTitle.current = productTitleOf(document.title)
+    return () => { if (document.title === ownTitle.current) document.title = baseTitle.current }
+  }, [])
+  useEffect(() => {
+    const next = browserTitle({ source, title: session?.title, base: baseTitle.current })
+    if (next === null) {
+      if (document.title === ownTitle.current) document.title = baseTitle.current
+      ownTitle.current = null
+      return
+    }
+    ownTitle.current = next
+    document.title = next
+  }, [source, session?.title])
   const [goalState, setGoalState] = useState(null)
   const goalVersion = useRef(0)
   const goalSessionId = session?.id
