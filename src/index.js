@@ -7,7 +7,7 @@ import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
-import { applyOverlay, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, writeState } from './store.js'
+import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
 import { expandHome } from './providers/cli.js'
@@ -99,9 +99,10 @@ export function apply(ctx, config) {
     return (provider.permissionModes ?? []).includes(mode) || (provider.permissionAliases ?? []).includes(mode)
   }
 
-  function launchOptions(provider, requested) {
-    const stored = providerSettings(readState(), provider.id)
-    const options = { ...stored, ...(requested ?? {}) }
+  // Richest tier first: this request, the session's own saved choice, then the provider default.
+  function launchOptions(provider, requested, sessionId) {
+    const state = readState()
+    const options = mergeLaunchOptions([requested, sessionId === undefined ? undefined : sessionOptions(state, provider.id, sessionId), providerSettings(state, provider.id)])
     if (options.permissionMode !== '' && !supportsPermissionMode(provider, options.permissionMode)) {
       throw new Error(`agent-cli: ${provider.id} does not support permission mode "${options.permissionMode}"`)
     }
@@ -169,12 +170,16 @@ export function apply(ctx, config) {
       try {
         const provider = registry.get(providerId)
         const result = await provider.readTranscript(sessionId)
+        const state = readState()
         return {
           ok: true,
-          session: applyOverlay(result.session, readState()),
+          session: applyOverlay(result.session, state),
           events: result.events,
           tasks: result.tasks ?? [],
           usage: result.usage ?? null,
+          // The session's own choice, not the resolved launch: a session that
+          // never chose must keep following the provider default.
+          options: sessionOptions(state, provider.id, sessionId),
           activeTurns: turns.activeFor(providerId, sessionId),
         }
       } catch (error) {
@@ -333,7 +338,7 @@ export function apply(ctx, config) {
         const provider = registry.get(providerId)
         const status = await detect(provider)
         if (!status.available) throw new Error(status.error ?? `${provider.label} is not available`)
-        const options = launchOptions(provider, request?.options)
+        const options = launchOptions(provider, request?.options, request?.sessionId)
         const images = (request?.images ?? []).map(image => {
           const stored = readUpload(image?.id)
           return { id: image.id, mediaType: stored.mediaType }
@@ -451,6 +456,33 @@ export function apply(ctx, config) {
         state.workspaceOrder[providerId] = normalizeWorkspaceOrder(paths)
         writeState(state)
         return { ok: true, workspaceOrder: state.workspaceOrder[providerId] }
+      } catch (error) {
+        return failure(error)
+      }
+    },
+    /**
+     * Record the launch options one session chose for itself. A patch value of ''
+     * clears that option, leaving the provider default to decide.
+     */
+    saveSessionOptions(providerId, sessionId, patch) {
+      try {
+        const provider = registry.get(providerId)
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: session options need a session')
+        if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('agent-cli: session options must be an object')
+        const state = readState()
+        const next = { ...sessionOptions(state, providerId, sessionId) }
+        for (const key of Object.keys(next)) {
+          const value = patch[key]
+          if (value !== undefined) next[key] = typeof value === 'string' ? value.trim() : ''
+        }
+        if (next.permissionMode !== '' && !supportsPermissionMode(provider, next.permissionMode)) {
+          throw new Error(`agent-cli: ${provider.id} does not support permission mode "${next.permissionMode}"`)
+        }
+        const key = overlayKey(providerId, sessionId)
+        if (Object.values(next).every(value => value === '')) delete state.settings.sessions[key]
+        else state.settings.sessions[key] = next
+        writeState(state)
+        return { ok: true, options: next }
       } catch (error) {
         return failure(error)
       }

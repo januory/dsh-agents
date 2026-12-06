@@ -46,7 +46,7 @@ export function apply(ctx) {
   // effects downstream key on these callbacks.
   const callbacks = {
     setSource: source => controller.setSource(source),
-    setLaunch: (provider, patch) => controller.setLaunch(provider, patch),
+    setLaunch: (provider, sessionId, patch) => controller.setLaunch(provider, sessionId, patch),
     setChrome: patch => controller.setChrome(patch),
     open: (provider, sessionId, options) => {
       void controller.open(provider, sessionId, options)

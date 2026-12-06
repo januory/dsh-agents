@@ -167,8 +167,23 @@ export class AgentCliController {
     })
   }
 
-  setLaunch(provider, patch) {
-    this.view.update(d => { d.launch[provider] = { ...(d.launch[provider] ?? {}), ...patch } })
+  /**
+   * Record the launch options the open session chose. `sessionId` null is the
+   * blank new-session view: nothing to persist yet, so the pick waits for the
+   * session the first turn creates.
+   */
+  setLaunch(provider, sessionId, patch) {
+    const key = sessionId ?? ''
+    this.view.update(d => { d.launch[provider] ??= {}; d.launch[provider][key] = { ...(d.launch[provider][key] ?? {}), ...patch } })
+    if (sessionId === undefined || sessionId === null) return Promise.resolve({ ok: true })
+    return this.call('saveSessionOptions', provider, sessionId, patch).then(answer => {
+      if (answer.ok && !this.disposed) this.#seedLaunch(provider, sessionId, answer.options)
+      return answer
+    })
+  }
+
+  #seedLaunch(provider, sessionId, options) {
+    this.view.update(d => { d.launch[provider] ??= {}; d.launch[provider][sessionId] = { ...options } })
   }
 
   setChrome(patch) {
@@ -351,6 +366,7 @@ export class AgentCliController {
       d.tasks = Array.isArray(answer.tasks) ? answer.tasks : []
       d.usage = answer.usage ?? null
     })
+    this.#seedLaunch(provider, sessionId, answer.options ?? {})
     if (active?.turnId !== undefined) this.#attach(active.turnId, fromSeq, active.startedAt)
     this.#ensureTaskWatch()
   }
@@ -575,12 +591,20 @@ export class AgentCliController {
   }
 
   #adoptSession(provider, sessionId, cwd) {
+    const blank = this.transcript.getSnapshot().session?.id === undefined
+    const pending = this.view.getSnapshot().launch[provider]?.['']
     this.view.update(d => { d.selected[provider] = sessionId })
     this.transcript.update(d => {
       d.key = transcriptKey(provider, sessionId)
       d.provider = provider
       d.session = { ...(d.session ?? {}), provider, id: sessionId, cwd: cwd ?? d.session?.cwd, title: d.session?.title ?? '' }
     })
+    // The blank view has no session to file a choice under, so what the first turn
+    // launched with becomes this session's own; later blanks start from the default.
+    if (blank && pending !== undefined) {
+      this.view.update(d => { delete d.launch[provider][''] })
+      if (Object.values(pending).some(value => value !== '')) void this.setLaunch(provider, sessionId, pending)
+    }
     this.#ensureTaskWatch()
     void this.refreshTasks()
   }

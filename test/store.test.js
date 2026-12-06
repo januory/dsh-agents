@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, writeState } from '../src/store.js'
+import { mergeLaunchOptions, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, writeState } from '../src/store.js'
 
 test('readState tolerates a state file without workspaces', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
@@ -64,4 +64,28 @@ test('writeState round-trips the dragged workspace order', () => {
   state.workspaceOrder.codex = ['/tmp/b', '/tmp/a']
   writeState(state, file)
   assert.deepEqual(providerWorkspaceOrder(readState(file), 'codex'), ['/tmp/b', '/tmp/a'])
+})
+
+test('sessionOptions reads one session choice and leaves the rest empty', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-session-options-'))
+  const file = join(dir, 'state.json')
+  const state = readState(file)
+  assert.deepEqual(sessionOptions(state, 'claude', 's1'), { permissionMode: '', model: '', effort: '' })
+  state.settings.sessions['claude:s1'] = { model: 'opus', effort: 'high', permissionMode: 4 }
+  state.settings.sessions['codex:s1'] = { model: 'gpt-6-luna' }
+  writeState(state, file)
+  const loaded = readState(file)
+  assert.deepEqual(sessionOptions(loaded, 'claude', 's1'), { permissionMode: '', model: 'opus', effort: 'high' })
+  assert.deepEqual(sessionOptions(loaded, 'codex', 's1'), { permissionMode: '', model: 'gpt-6-luna', effort: '' })
+  assert.deepEqual(sessionOptions(loaded, 'claude', 's2'), { permissionMode: '', model: '', effort: '' })
+})
+
+test('mergeLaunchOptions lets each tier fall through to the next', () => {
+  const empty = { permissionMode: '', model: '', effort: '' }
+  assert.deepEqual(mergeLaunchOptions([]), empty)
+  assert.deepEqual(mergeLaunchOptions([undefined, null, {}]), empty)
+  assert.deepEqual(mergeLaunchOptions([{ model: '' }, { model: 'session-model', effort: 'high' }, { model: 'default-model' }]), { permissionMode: '', model: 'session-model', effort: 'high' })
+  assert.deepEqual(mergeLaunchOptions([{ model: 'request-model' }, { model: 'session-model' }, { model: 'default-model' }]), { permissionMode: '', model: 'request-model', effort: '' })
+  // A non-string is not a choice, so the tier below still decides.
+  assert.deepEqual(mergeLaunchOptions([{ model: 7 }, { model: 'default-model' }]), { permissionMode: '', model: 'default-model', effort: '' })
 })

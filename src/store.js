@@ -16,7 +16,7 @@ export function statePath() {
   return join(harnessHome(), STORE_DIR, 'state.json')
 }
 
-const EMPTY = { settings: { providers: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} }
+const EMPTY = { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} }
 
 function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -27,7 +27,7 @@ export function readState(path = statePath()) {
   const parsed = JSON.parse(readFileSync(path, 'utf8'))
   const root = record(parsed)
   return {
-    settings: { providers: record(record(root.settings).providers) },
+    settings: { providers: record(record(root.settings).providers), sessions: record(record(root.settings).sessions) },
     sessions: record(root.sessions),
     workspaces: record(root.workspaces),
     workspaceOrder: record(root.workspaceOrder),
@@ -114,4 +114,41 @@ export function providerSettings(state, provider) {
     permissionMode: typeof value.permissionMode === 'string' ? value.permissionMode : '',
     model: typeof value.model === 'string' ? value.model : '',
   }
+}
+
+/**
+ * Launch options one session chose for itself, on top of the provider default.
+ * An empty value means "not chosen", so the next tier decides.
+ * @param {object} state
+ * @param {string} provider
+ * @param {string} sessionId
+ */
+export function sessionOptions(state, provider, sessionId) {
+  const value = record(state.settings.sessions[overlayKey(provider, sessionId)])
+  return {
+    permissionMode: typeof value.permissionMode === 'string' ? value.permissionMode : '',
+    model: typeof value.model === 'string' ? value.model : '',
+    effort: typeof value.effort === 'string' ? value.effort : '',
+  }
+}
+
+const OPTION_KEYS = ['permissionMode', 'model', 'effort']
+
+/**
+ * Fold the launch-option tiers richest first: the first tier holding a value
+ * wins that key, and an all-empty result leaves the CLI its own setting.
+ * @param {{ permissionMode?: string, model?: string, effort?: string }[]} tiers
+ */
+export function mergeLaunchOptions(tiers) {
+  const options = { permissionMode: '', model: '', effort: '' }
+  for (const key of OPTION_KEYS) {
+    for (const tier of tiers) {
+      const value = tier?.[key]
+      if (typeof value === 'string' && value !== '') {
+        options[key] = value
+        break
+      }
+    }
+  }
+  return options
 }

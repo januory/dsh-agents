@@ -60,6 +60,7 @@ export const INVOCATIONS = [
   invocation('addWorkspace', [jsonParameter('provider'), jsonParameter('path')]),
   invocation('removeWorkspace', [jsonParameter('provider'), jsonParameter('path')]),
   invocation('reorderWorkspaces', [jsonParameter('provider'), jsonParameter('paths')]),
+  invocation('saveSessionOptions', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('patch')]),
   invocation('settings'),
   invocation('saveSettings', [jsonParameter('settings')]),
 ]

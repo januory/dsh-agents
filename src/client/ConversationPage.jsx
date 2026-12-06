@@ -40,11 +40,12 @@ export function ConversationPage(props) {
   const bucket = useAgentSessions(s => s.byProvider[source])
   const defaults = useAgentSettings(s => s.providers[source])
   const models = useAgentModels(s => s.byProvider[source])
-  const chosen = useAgentView(s => s.launch[source])
-  const launch = { permissionMode: chosen?.permissionMode ?? defaults?.permissionMode ?? '', model: chosen?.model ?? defaults?.model ?? '', effort: chosen?.effort ?? defaults?.effort ?? '' }
+  const session = transcript.session
+  // Each session carries its own model and mode; an empty pick keeps the provider default.
+  const chosen = useAgentView(s => s.launch[source]?.[session?.id ?? ''])
+  const launch = { permissionMode: chosen?.permissionMode || defaults?.permissionMode || '', model: chosen?.model || defaults?.model || '', effort: chosen?.effort || defaults?.effort || '' }
   const provider = providers.find(p => p.id === source)
   const name = provider?.label ?? source
-  const session = transcript.session
   const isNew = session === null && !transcript.loading
   const busy = transcript.sending || (transcript.turn !== null && isLive(transcript.turn.status))
   const workspaces = useMemo(() => workspaceOptions(bucket), [bucket?.list, bucket?.workspaces])
@@ -192,7 +193,7 @@ export function ConversationPage(props) {
       directoryFlowOccupant={directoryFlowOccupant}
       useDirectoryFlow={usePickerDirectoryFlow}
       addWorkspace={addWorkspace}
-      onLaunch={patch => setLaunch(source, patch)}
+      onLaunch={patch => setLaunch(source, session?.id, patch)}
       onCompact={() => compact(source, session?.id)}
       onGoal={(op, objective) => goal(source, session?.id, op, objective)}
       onGoalChanged={refreshGoal}

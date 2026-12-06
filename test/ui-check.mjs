@@ -25,7 +25,9 @@ const probeModel = process.env.PROBE_MODEL ?? ''
 // Codex probe turns are paid for by the account; keep them on the cheap default.
 const probeCodexModel = process.env.PROBE_CODEX_MODEL ?? 'gpt-6-luna'
 await page.addInitScript(([model, codexModel]) => {
-  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: { ...(model === '' ? {} : { claude: { model } }), ...(codexModel === '' ? {} : { codex: { model: codexModel } }) } }))
+  // The blank new-session view is keyed by the empty session id.
+  const blank = { ...(model === '' ? {} : { claude: { '': { model } } }), ...(codexModel === '' ? {} : { codex: { '': { model: codexModel } } }) }
+  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: blank }))
 }, [probeModel, probeCodexModel])
 const errors = []
 let expectUploadFailure = false
