@@ -1080,14 +1080,35 @@ if (!skipTurns) await step('edit-diff', async () => {
   await shot('ui-06p-edit-diff')
 })
 
-await step('close-session-menu', async () => {
-  const row = page.locator('[data-row-key^="agent:claude:"]').first()
-  await row.waitFor({ timeout: 15_000 })
+// 关闭进程 only belongs on a session whose CLI process dsh itself started: on a
+// transcript-only or terminal-open row the click could never do anything.
+const claudeRows = () => page.evaluate(() => [...document.querySelectorAll('[data-row-key^="agent:claude:"]')]
+  .map(el => ({ key: el.dataset.rowKey, owned: el.hasAttribute('data-owned') })))
+const openRowMenu = async key => {
+  const row = page.locator(`[data-row-key="${key}"]`)
   await row.locator('button[aria-haspopup="menu"]').click()
-  await page.getByRole('menuitem', { name: /^(关闭进程|Close process)$/ }).waitFor({ timeout: 5000 })
-  await shot('ui-06q-close-menu')
+  await page.getByRole('menuitem', { name: /^(重命名|Rename)$/ }).waitFor({ timeout: 5000 })
+}
+const closeMenu = async () => {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, null, { timeout: 5000 })
+}
+const closeItem = () => page.getByRole('menuitem', { name: /^(关闭进程|Close process)$/ })
+
+await step('close-session-menu', async () => {
+  await page.locator('[data-row-key^="agent:claude:"]').first().waitFor({ timeout: 15_000 })
+  const rows = await claudeRows()
+  const foreign = rows.find(row => !row.owned)
+  if (foreign === undefined) throw new Error('every claude row is held by dsh; nothing transcript-only to check')
+  await openRowMenu(foreign.key)
+  if (await closeItem().count() !== 0) throw new Error('关闭进程 is offered on a session dsh holds no process for')
+  await shot('ui-06q-close-menu')
+  await closeMenu()
+  const held = rows.find(row => row.owned)
+  if (held === undefined) return
+  await openRowMenu(held.key)
+  await closeItem().waitFor({ timeout: 5000 })
+  await closeMenu()
 })
 
 await step('session-menu-touch', async () => {
@@ -1120,7 +1141,7 @@ await step('session-menu-touch', async () => {
     })
     if (state.display === 'none' || state.opacity !== '1' || state.box === 0) throw new Error(`session row menu not tappable on touch: ${JSON.stringify(state)}`)
     await menuButton.tap()
-    await touch.getByRole('menuitem', { name: /^(关闭进程|Close process)$/ }).waitFor({ timeout: 5000 })
+    await touch.getByRole('menuitem', { name: /^(重命名|Rename)$/ }).waitFor({ timeout: 5000 })
     await touch.screenshot({ path: join(out, 'ui-10h-session-menu-touch.png') })
   } finally {
     await context.close()

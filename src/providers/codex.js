@@ -799,6 +799,14 @@ export function createCodexProvider(config) {
     mcpAdd() { throw unsupportedMcp() },
     mcpRemove() { throw unsupportedMcp() },
 
+    // One shared app-server serves every thread, so a thread only stays closeable
+    // while that process is up.
+    heldSessions() {
+      const held = new Set(routers.keys())
+      if (client !== undefined) for (const id of ownThreads) held.add(id)
+      return [...held]
+    },
+
     async closeSession(sessionId) {
       const rpc = client
       const router = routers.get(sessionId)

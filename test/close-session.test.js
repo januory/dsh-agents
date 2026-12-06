@@ -63,7 +63,9 @@ test('closing a claude session settles its live turn and kills the child', async
   try {
     const { turnId, sessionId } = await startedSession(turns, setup.provider, setup.cwd, 'HANG')
     assert.equal(turns.poll(turnId, 0).status, 'running')
+    assert.ok(setup.provider.heldSessions().includes(sessionId), 'the live child was not reported as held')
     assert.deepEqual(await setup.provider.closeSession(sessionId), { closed: true })
+    assert.deepEqual(setup.provider.heldSessions(), [], 'the closed session is still reported as held')
     assert.equal(turns.poll(turnId, 0).status, 'cancelled')
     assert.deepEqual(await setup.provider.closeSession(sessionId), { closed: false })
     const until = Date.now() + 5000
@@ -90,7 +92,9 @@ test('closing a codex session interrupts its turn and frees the shared process',
   try {
     const { turnId, sessionId } = await startedSession(turns, provider, cwd, 'HANG')
     assert.equal(turns.poll(turnId, 0).status, 'running')
+    assert.ok(provider.heldSessions().includes(sessionId), 'the loaded thread was not reported as held')
     assert.deepEqual(await provider.closeSession(sessionId), { closed: true })
+    assert.deepEqual(provider.heldSessions(), [], 'the closed thread is still reported as held')
     assert.equal(turns.poll(turnId, 0).status, 'cancelled')
     const methods = readFileSync(log, 'utf8').split('\n').filter(Boolean).filter(line => line.startsWith('{')).map(line => JSON.parse(line).method)
     assert.ok(methods.includes('turn/interrupt'), 'codex turn was not interrupted')

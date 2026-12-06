@@ -797,6 +797,14 @@ export function createClaudeProvider(config) {
       return { goal: watchedGoal(id) }
     },
 
+    heldSessions() {
+      const out = new Set()
+      for (const entry of children.values()) {
+        if (entry.sessionId !== undefined && !entry.dead) out.add(entry.sessionId)
+      }
+      return [...out]
+    },
+
     activeBackground() {
       const seen = new Set()
       const out = []

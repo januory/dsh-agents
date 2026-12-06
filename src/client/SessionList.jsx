@@ -136,6 +136,7 @@ function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuO
       aria-selected={selected}
       tabIndex={0}
       data-row-key={`agent:${row.provider}:${row.id}`}
+      data-owned={row.owned || undefined}
       onClick={() => onOpen(row.id)}
       onKeyDown={event => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -293,7 +294,8 @@ export function SessionList(props) {
   const menuItems = menu === null ? [] : menu.kind === 'session' ? [
     { id: 'rename', label: t('row.rename') },
     { id: 'hide', label: menu.row.hidden ? t('row.unhide') : t('row.hide'), icon: menu.row.hidden ? <IconEyeOutlineMedium size={14} /> : <IconEyeOffOutlineMedium size={14} /> },
-    { id: 'closeProcess', label: t('row.closeProcess'), icon: <IconCloseOutlineMedium size={14} /> },
+    // Only a process this plugin started can be closed; a terminal session is the user's own.
+    ...(menu.row.owned ? [{ id: 'closeProcess', label: t('row.closeProcess'), icon: <IconCloseOutlineMedium size={14} /> }] : []),
     { type: 'separator', id: 'sep' },
     { id: 'copyId', label: t('row.copyId') },
     ...(menu.row.cwd ? [{ id: 'copyPath', label: t('row.copyPath') }] : []),
