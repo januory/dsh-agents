@@ -57,7 +57,6 @@ export function SettingsSection({ t, useAgentProviders, useAgentSettings, useAge
   return (
     <div className={css.section}>
       <h3 className={css.title}>{t('settings.title')}</h3>
-      <p className={css.intro}>{t('settings.intro')}</p>
       {providers.error !== null && <p className={css.error}>{providers.error}</p>}
       {providers.list.map(provider => (
         <ProviderCard

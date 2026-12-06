@@ -244,8 +244,7 @@ export const ZH = {
   'task.output.gap': '……较早的输出已丢弃……',
   'task.output.error': '实时输出读取失败：{error}',
   'task.output.empty': '（暂无输出）',
-  'settings.title': 'Agent CLI 会话',
-  'settings.intro': '在侧栏「工作区」下拉框切换 DSH / Claude / Codex 会话列表，直接查看记录并继续对话。dsh 只渲染和转发消息，不修改它们的设置、提示词或工具。',
+  'settings.title': 'Agents',
   'settings.status': '状态',
   'settings.available': '可用 · {version}',
   'settings.missing': '未找到命令 {command}',
@@ -418,7 +417,6 @@ export const ZH = {
   'mcp.status.needs-auth': '需认证',
   'mcp.status.pending': '连接中',
   'mcp.status.disabled': '已禁用',
-  'panel.label': 'Agent CLI 会话',
 }
 
 export const EN = {
@@ -665,8 +663,7 @@ export const EN = {
   'task.output.gap': '… earlier output dropped …',
   'task.output.error': 'live output read failed: {error}',
   'task.output.empty': '(no output yet)',
-  'settings.title': 'Agent CLI sessions',
-  'settings.intro': 'Use the sidebar workspace dropdown to switch between DSH, Claude and Codex sessions, read their transcripts and keep chatting. dsh only renders and forwards messages; it never changes their settings, prompts or tools.',
+  'settings.title': 'Agents',
   'settings.status': 'Status',
   'settings.available': 'Available · {version}',
   'settings.missing': 'Command {command} not found',
@@ -839,5 +836,4 @@ export const EN = {
   'mcp.status.needs-auth': 'Needs auth',
   'mcp.status.pending': 'Connecting',
   'mcp.status.disabled': 'Disabled',
-  'panel.label': 'Agent CLI sessions',
 }
