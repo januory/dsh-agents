@@ -9,6 +9,17 @@ test('a session with no process leads with no dot', () => {
   assert.deepEqual(rowState(row('claude'), undefined, {}, t), { state: 'idle', dot: false })
 })
 
+test('a session whose process dsh holds reads 空闲 while no turn runs', () => {
+  assert.deepEqual(rowState({ ...row('claude'), owned: true }, undefined, {}, t), { state: 'idle', label: 'row.idle', dot: true })
+  assert.deepEqual(rowState({ ...row('codex'), owned: true }, undefined, {}, t), { state: 'idle', label: 'row.idle', dot: true })
+})
+
+test('a live turn outranks the held-process dot', () => {
+  const held = { ...row('claude'), owned: true }
+  assert.deepEqual(rowState(held, { sessionId: 's1', status: 'running' }, {}, t), { state: 'ongoing', label: 'row.running', dot: true })
+  assert.deepEqual(rowState(held, undefined, { s1: 'awaiting' }, t), { state: 'warning', label: 'row.awaiting', dot: true })
+})
+
 test('a claude session open in a terminal keeps its dot while idle', () => {
   assert.deepEqual(rowState(row('claude', { status: 'idle' }), undefined, {}, t), { state: 'idle', label: 'row.elsewhere', dot: true })
   assert.deepEqual(rowState(row('claude', { status: 'busy' }), undefined, {}, t), { state: 'ongoing', label: 'row.elsewhere', dot: true })

@@ -30,5 +30,8 @@ export function rowState(row, turn, active, t) {
     if ((row.live.flags ?? []).includes('waitingOnApproval')) return { state: 'warning', label: t('row.awaiting'), dot: true }
     return { state: 'ongoing', label: t('row.elsewhere'), dot: true }
   }
+  // Both providers strip `live` for the processes they hold themselves, so the
+  // held-but-idle case has to be read off `owned` instead.
+  if (row.owned === true) return { state: 'idle', label: t('row.idle'), dot: true }
   return { state: 'idle', dot: false }
 }
