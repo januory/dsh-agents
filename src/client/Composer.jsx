@@ -139,7 +139,7 @@ function MenuAnchorProxy({ chip, container, active, anchor }) {
  * left and the model chip plus the round send button right. Both chips carry
  * the CLI's own options; empty means the CLI's own default.
  */
-export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, onRefreshModels, goal, directoryFlowOccupant, useDirectoryFlow, addWorkspace }) {
+export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, onRefreshModels, goal, renderFactorySlot, useDirectoryFlow, addWorkspace }) {
   const [text, setText] = useState(() => readDraft(draftKey))
   const [cwd, setCwd] = useState(initialCwd ?? '')
   const [modeOpen, setModeOpen] = useState(false)
@@ -550,7 +550,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
               onChange={setCwd}
               open={workspaceOpen}
               onOpenChange={setWorkspaceOpen}
-              directoryFlowOccupant={directoryFlowOccupant}
+              renderFactorySlot={renderFactorySlot}
               useDirectoryFlow={useDirectoryFlow}
               addWorkspace={addWorkspace}
               providerId={provider?.id}

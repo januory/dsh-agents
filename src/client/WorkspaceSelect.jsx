@@ -31,7 +31,7 @@ function suffixes(rows) {
  * directories listed the chip opens the flow directly; with no flow composed
  * the add entry is absent.
  */
-export function WorkspaceSelect({ t, workspaces, value, onChange, open, onOpenChange, directoryFlowOccupant, useDirectoryFlow, addWorkspace, providerId, disabled }) {
+export function WorkspaceSelect({ t, workspaces, value, onChange, open, onOpenChange, renderFactorySlot, useDirectoryFlow, addWorkspace, providerId, disabled }) {
   const [query, setQuery] = useState('')
   const [error, setError] = useState(null)
   const [flowOpen, setFlowOpen] = useState(false)
@@ -139,7 +139,7 @@ export function WorkspaceSelect({ t, workspaces, value, onChange, open, onOpenCh
         portal
         listClassName={css.menu}
       />
-      <DirectoryFlow occupant={directoryFlowOccupant()} {...flowOwner} />
+      <DirectoryFlow renderFactorySlot={renderFactorySlot} {...flowOwner} />
       <Modal
         open={error !== null}
         onClose={() => setError(null)}

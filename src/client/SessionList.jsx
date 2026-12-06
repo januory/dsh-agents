@@ -233,7 +233,7 @@ function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, o
  */
 export function SessionList(props) {
   const { wide, expandSidebar, useSectionScroller, t } = props
-  const { useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, reorderWorkspaces, directoryFlowOccupant } = props
+  const { renderFactorySlot, useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, reorderWorkspaces } = props
   const view = useAgentView(s => s)
   const source = view.source
   const providers = useAgentProviders(s => s)
@@ -443,7 +443,7 @@ export function SessionList(props) {
             )}
           </div>
         )}
-        <DirectoryFlow occupant={directoryFlowOccupant()} {...flowOwner} />
+        <DirectoryFlow renderFactorySlot={renderFactorySlot} {...flowOwner} />
       </div>
       <div className={css.listArea} ref={bindScrollerRef}>
         <div className={css.treeBody} role="tree" aria-label={t(`section.${source}`)}>

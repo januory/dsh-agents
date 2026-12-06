@@ -33,7 +33,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, directoryFlowOccupant, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const providers = useAgentProviders(s => s.list)
@@ -190,7 +190,7 @@ export function ConversationPage(props) {
       workspaces={workspaces}
       initialCwd={transcript.cwd}
       newNonce={transcript.newNonce}
-      directoryFlowOccupant={directoryFlowOccupant}
+      renderFactorySlot={renderFactorySlot}
       useDirectoryFlow={usePickerDirectoryFlow}
       addWorkspace={addWorkspace}
       onLaunch={patch => setLaunch(source, session?.id, patch)}

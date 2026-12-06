@@ -82,13 +82,6 @@ export function apply(ctx) {
     clearTasks: () => controller.clearSettledTasks(),
     sidebar: controller.sidebar.actions,
     saveSettings: providers => controller.saveSettings(providers),
-    // dsh's picker packages own the flow holes; rendering their occupant with
-    // our owner conversation keeps both backends dsh's without redeclaring a
-    // hole the workspace plugin already declares.
-    directoryFlowOccupant: () => {
-      const entry = ctx.slots.entries('workspace.picker.directoryFlow')[0]
-      return entry === undefined ? null : { Component: entry.component, face: entry.inject?.() ?? {} }
-    },
   }
   const injected = () => ({ hooks, ...callbacks })
 
