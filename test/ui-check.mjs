@@ -208,9 +208,9 @@ await step('top-new-session', async () => {
   if (await page.locator('[class*="dag-blank"]').count() !== 0) throw new Error('the blank new-session row is still rendered')
   await page.locator('[data-slot="sidebar.session.action"] button[aria-label="新建会话"], [data-slot="sidebar.session.action"] button[aria-label="New session"]').first().click()
   // The provider label arrives with the provider list; the hero falls back to the id until then.
-  await page.waitForFunction(() => /新的 Claude Code 会话|New Claude Code session/.test(document.querySelector('[class*="dag-heroTitle"]')?.textContent ?? ''), null, { timeout: 15_000 }).catch(() => {})
+  await page.waitForFunction(() => /新的 Claude 会话|New Claude session/.test(document.querySelector('[class*="dag-heroTitle"]')?.textContent ?? ''), null, { timeout: 15_000 }).catch(() => {})
   const hero = await page.locator('[class*="dag-heroTitle"]').first().textContent()
-  if (!/新的 Claude Code 会话|New Claude Code session/.test(hero ?? '')) throw new Error(`top button did not open a Claude session: ${hero}`)
+  if (!/新的 Claude 会话|New Claude session/.test(hero ?? '')) throw new Error(`top button did not open a Claude session: ${hero}`)
   if (await page.locator('[data-slot="main.conversation"] [class*="dag-page"]').count() !== 0) throw new Error('a dsh conversation was created instead')
   const ours = await cardBox('[class*="dag-box-Composer"]')
   if (dshCard !== null && ours !== null && (Math.abs(ours.w - dshCard.w) > 2 || Math.abs(ours.h - dshCard.h) > 4 || ours.radius !== dshCard.radius || ours.padTop !== dshCard.padTop)) {
