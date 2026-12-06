@@ -9,33 +9,10 @@ import { DirectoryFlow } from './DirectoryFlow.jsx'
 import { SourceIcon } from './SourceIcon.jsx'
 import { SourceHeaderSelect } from './SourceHeaderSelect.jsx'
 import { basename, createdLabel, timeLabel } from './labels.js'
-import { isLive } from './controller.js'
+import { rowState } from './row-state.js'
 import css from './SessionList.module.css'
 
 const PAGE = 5
-
-function rowState(row, turn, active, t) {
-  if (turn !== undefined && turn.sessionId === row.id && isLive(turn.status)) {
-    if (turn.status === 'awaiting') return { state: 'warning', label: t('row.awaiting') }
-    return { state: 'ongoing', label: t('row.running') }
-  }
-  // A live turn driven here but not currently open: keep its dot current too.
-  const own = active?.[row.id]
-  if (own !== undefined) {
-    if (own === 'awaiting') return { state: 'warning', label: t('row.awaiting') }
-    return { state: 'ongoing', label: t('row.running') }
-  }
-  if (row.live !== undefined) {
-    if (row.provider === 'claude') {
-      if (row.live.status === 'waiting') return { state: 'warning', label: t('row.elsewhereWaiting') }
-      if (row.live.status === 'busy' || row.live.status === 'working') return { state: 'ongoing', label: t('row.elsewhere') }
-      return { state: 'idle', label: t('row.elsewhere') }
-    }
-    if ((row.live.flags ?? []).includes('waitingOnApproval')) return { state: 'warning', label: t('row.awaiting') }
-    return { state: 'ongoing', label: t('row.elsewhere') }
-  }
-  return { state: 'idle', label: undefined }
-}
 
 function matches(row, query) {
   const q = query.trim().toLowerCase()
@@ -166,7 +143,7 @@ function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuO
         onOpen(row.id)
       }}
     >
-      <span className={css.slot}>{status.state !== 'idle' && <StateDot state={status.state} />}</span>
+      <span className={css.slot}>{status.dot && <StateDot state={status.state} />}</span>
       <MarqueeText ref={titleRef} className={css.title}>{title}</MarqueeText>
       <span className={css.rowResting}>
         <span className={css.time}>{status.label ?? timeLabel(row.updatedAt, now, t)}</span>

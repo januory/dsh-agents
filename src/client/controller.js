@@ -1,6 +1,7 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { unwrap } from '../remote.js'
 import { createSidebarStore } from './sidebarStore.js'
+export { isLive } from './live.js'
 import { selectOpenWindow } from './transcript-window.js'
 
 const TURN_POLL_MS = 250
@@ -783,10 +784,6 @@ export class AgentCliController {
     if (this.activeTimer !== undefined) clearInterval(this.activeTimer)
     this.activeTimer = undefined
   }
-}
-
-export function isLive(status) {
-  return status === 'starting' || status === 'running' || status === 'awaiting'
 }
 
 /**
