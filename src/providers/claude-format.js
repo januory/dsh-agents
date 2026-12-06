@@ -83,6 +83,9 @@ export function parseClaudeRecords(records) {
     if (record.isSidechain === true) continue
     const time = ts(record.timestamp)
     if (record.type === 'user') {
+      // The compaction summary is prompt material the CLI writes back for the model,
+      // tens of kilobytes long, and its own transcript UI hides it too.
+      if (record.isCompactSummary === true) continue
       const content = record.message?.content
       if (record.isMeta !== true && (typeof content === 'string' || Array.isArray(content))) {
         const text = typeof content === 'string' ? content : userTextOf(record.message)

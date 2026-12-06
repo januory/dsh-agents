@@ -35,6 +35,16 @@ test('claude local-command output renders from its system record, not the plumbi
   assert.equal(events[0].text, 'Session renamed to: x')
 })
 
+test('claude keeps the compact boundary and drops the summary it writes for the model', () => {
+  const events = parseClaudeRecords([
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1000), message: { content: [{ type: 'text', text: 'before' }] } },
+    { type: 'system', subtype: 'compact_boundary', uuid: 'b1', timestamp: iso(1100), compactMetadata: { trigger: 'auto', preTokens: 490839, postTokens: 21258 } },
+    { type: 'user', uuid: 's1', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: iso(1200), message: { content: 'This session is being continued from a previous conversation'.repeat(400) } },
+    { type: 'user', uuid: 'u1', timestamp: iso(1300), message: { content: [{ type: 'text', text: 'after' }] } },
+  ])
+  assert.deepEqual(events.map(e => [e.type, e.id, e.text]), [['assistant', 'a1', 'before'], ['turn', 'b1', undefined], ['user', 'u1', 'after']])
+})
+
 test('claude images echo on the live user event and count in history', () => {
   const emitted = []
   const live = new ClaudeLive({ emit: e => emitted.push(e), setSession: () => {}, finish: () => {} }, { turnKey: 'k' })
