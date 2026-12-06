@@ -16,7 +16,7 @@ export function statePath() {
   return join(harnessHome(), STORE_DIR, 'state.json')
 }
 
-const EMPTY = { settings: { providers: {} }, sessions: {}, workspaces: {}, capacity: {} }
+const EMPTY = { settings: { providers: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} }
 
 function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -30,6 +30,7 @@ export function readState(path = statePath()) {
     settings: { providers: record(record(root.settings).providers) },
     sessions: record(root.sessions),
     workspaces: record(root.workspaces),
+    workspaceOrder: record(root.workspaceOrder),
     capacity: record(root.capacity),
   }
 }
@@ -81,6 +82,28 @@ export function providerWorkspaces(state, provider) {
     if (path === '' || seen.has(path)) continue
     seen.add(path)
     out.push({ path, addedAt: typeof entry.addedAt === 'number' ? entry.addedAt : 0 })
+  }
+  return out
+}
+
+/**
+ * Directory keys in the order the user dragged the sidebar groups into.
+ * Directories missing from it keep their place by session recency.
+ * @returns {string[]}
+ */
+export function providerWorkspaceOrder(state, provider) {
+  return normalizeWorkspaceOrder(state.workspaceOrder[provider])
+}
+
+/** @returns {string[]} the list without duplicates and non-string entries */
+export function normalizeWorkspaceOrder(list) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  const out = []
+  for (const path of list) {
+    if (typeof path !== 'string' || seen.has(path)) continue
+    seen.add(path)
+    out.push(path)
   }
   return out
 }

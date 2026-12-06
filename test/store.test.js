@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { providerWorkspaces, readState, reportedCapacity, writeState } from '../src/store.js'
+import { providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, writeState } from '../src/store.js'
 
 test('readState tolerates a state file without workspaces', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
@@ -11,6 +11,7 @@ test('readState tolerates a state file without workspaces', () => {
   writeFileSync(file, JSON.stringify({ settings: { providers: { claude: { model: 'x' } } }, sessions: {} }))
   const state = readState(file)
   assert.deepEqual(state.workspaces, {})
+  assert.deepEqual(state.workspaceOrder, {})
   assert.deepEqual(providerWorkspaces(state, 'claude'), [])
   assert.equal(state.settings.providers.claude.model, 'x')
 })
@@ -47,4 +48,20 @@ test('writeState round-trips pinned workspaces', () => {
   state.workspaces.codex = [{ path: '/tmp/project', addedAt: 5 }]
   writeState(state, file)
   assert.deepEqual(providerWorkspaces(readState(file), 'codex'), [{ path: '/tmp/project', addedAt: 5 }])
+})
+
+test('providerWorkspaceOrder keeps order and drops duplicates and malformed entries', () => {
+  const state = { workspaceOrder: { claude: ['/a', '/b', '/a', '', null, 7, '/c'] } }
+  assert.deepEqual(providerWorkspaceOrder(state, 'claude'), ['/a', '/b', '', '/c'])
+  assert.deepEqual(providerWorkspaceOrder(state, 'codex'), [])
+  assert.deepEqual(providerWorkspaceOrder({ workspaceOrder: { claude: '/a' } }, 'claude'), [])
+})
+
+test('writeState round-trips the dragged workspace order', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
+  const file = join(dir, 'state.json')
+  const state = readState(file)
+  state.workspaceOrder.codex = ['/tmp/b', '/tmp/a']
+  writeState(state, file)
+  assert.deepEqual(providerWorkspaceOrder(readState(file), 'codex'), ['/tmp/b', '/tmp/a'])
 })

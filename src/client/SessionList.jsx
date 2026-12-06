@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button, HoverCard, IconChevronRightOutlineMedium, IconCloseOutlineMedium, IconEllipsisOutlineMedium, IconEyeOffOutlineMedium, IconEyeOutlineMedium,
   IconFolderCloseRegular, IconNewChatOutlineRegular, IconProjectAddOutlineRegular, IconRefreshOutlineMedium, IconSearchOutlineMedium, IconSlidersTwoOutlineMedium,
-  MarqueeText, Menu, Modal, StateDot, Tooltip, writeClipboard,
+  MarqueeText, Menu, Modal, StateDot, Tooltip, useRowDragPreview, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { DirectoryFlow } from './DirectoryFlow.jsx'
@@ -43,7 +43,7 @@ function matches(row, query) {
   return row.title.toLowerCase().includes(q) || (row.cwd ?? '').toLowerCase().includes(q) || row.id.toLowerCase().includes(q)
 }
 
-function groupRows(rows, workspaces, query) {
+function groupRows(rows, workspaces, query, order) {
   const groups = new Map()
   for (const row of rows) {
     const key = row.cwd ?? ''
@@ -61,7 +61,91 @@ function groupRows(rows, workspaces, query) {
     }
   }
   const recency = group => Math.max(group.rows[0]?.updatedAt ?? 0, group.addedAt)
-  return [...groups.values()].sort((a, b) => recency(b) - recency(a))
+  const rank = new Map(order.map((key, index) => [key, index]))
+  // A dragged order wins; directories it does not name yet (a first session in
+  // a new directory) follow it, most recent first.
+  return [...groups.values()].sort((a, b) => {
+    const left = rank.get(a.key)
+    const right = rank.get(b.key)
+    if (left !== undefined && right !== undefined) return left - right
+    if (left !== undefined) return -1
+    if (right !== undefined) return 1
+    return recency(b) - recency(a)
+  })
+}
+
+/**
+ * Reorder the groups by dragging a workspace row onto another group, as dsh's
+ * workspace rows do: the browser's own drag, an offscreen copy of the row as
+ * its image, and a marker on the half of the group the pointer is over. A
+ * release outside every group still commits the last marker.
+ * @returns the dragged key, the marker, and the handlers for a row and its group.
+ */
+function useWorkspaceDrag(groups, onReorder) {
+  const preview = useRowDragPreview(css.dragPreview)
+  const [drag, setDrag] = useState(null)
+  const committed = useRef(false)
+  const active = drag !== null
+  useEffect(() => {
+    if (!active) return
+    const accept = event => {
+      event.preventDefault()
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+    }
+    const acceptDrop = event => event.preventDefault()
+    document.addEventListener('dragover', accept)
+    document.addEventListener('drop', acceptDrop)
+    return () => {
+      document.removeEventListener('dragover', accept)
+      document.removeEventListener('drop', acceptDrop)
+    }
+  }, [active])
+  const commit = over => {
+    if (committed.current || drag === null || over === null) return
+    committed.current = true
+    setDrag(null)
+    const keys = groups.map(group => group.key).filter(key => key !== drag.key)
+    const index = keys.indexOf(over.key)
+    if (index === -1) return
+    keys.splice(over.half === 'before' ? index : index + 1, 0, drag.key)
+    if (keys.some((key, position) => key !== groups[position].key)) onReorder(keys)
+  }
+  const halfOf = event => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  }
+  return {
+    dragged: drag?.key,
+    over: drag?.over,
+    row: key => ({
+      draggable: groups.length > 1,
+      onDragStart: event => {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', key)
+        committed.current = false
+        setDrag({ key, over: null })
+        preview.start(event)
+      },
+      onDragEnd: () => { if (preview.clear()) commit(drag?.over ?? null) },
+    }),
+    group: key => ({
+      onDragOver: event => {
+        if (drag === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = 'move'
+        const half = halfOf(event)
+        // Over its own group a row has nowhere else to land, so it shows no marker.
+        setDrag(current => current === null ? current : { ...current, over: current.key === key ? null : { key, half } })
+      },
+      onDrop: event => {
+        if (drag === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        commit({ key, half: halfOf(event) })
+      },
+    }),
+  }
 }
 
 function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuOpen }) {
@@ -120,13 +204,13 @@ function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuO
   )
 }
 
-function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, onMenu, menuOpen, renderRow }) {
+function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, onMenu, menuOpen, renderRow, drag }) {
   const shown = group.rows.slice(0, visible)
   const rest = group.rows.length - shown.length
   const label = group.label || t('list.ungrouped')
   return (
-    <div className={css.group} role="group">
-      <div className={cx(css.projectRow, menuOpen && css.menuOpen)} role="treeitem" aria-expanded={expanded} tabIndex={0} onClick={onToggle} onKeyDown={event => {
+    <div className={cx(css.group, drag.over?.key === group.key && css[drag.over.half === 'before' ? 'dropBefore' : 'dropAfter'])} role="group" {...drag.group(group.key)}>
+      <div className={cx(css.projectRow, menuOpen && css.menuOpen)} role="treeitem" aria-expanded={expanded} tabIndex={0} onClick={onToggle} {...drag.row(group.key)} onKeyDown={event => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
         onToggle()
@@ -171,7 +255,7 @@ function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, o
  */
 export function SessionList(props) {
   const { wide, expandSidebar, useSectionScroller, t } = props
-  const { useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, directoryFlowOccupant } = props
+  const { useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, reorderWorkspaces, directoryFlowOccupant } = props
   const view = useAgentView(s => s)
   const source = view.source
   const providers = useAgentProviders(s => s)
@@ -200,7 +284,8 @@ export function SessionList(props) {
   const now = Date.now()
   const provider = providers.list.find(p => p.id === source)
   const rows = useMemo(() => (bucket?.list ?? []).filter(row => (view.showHidden || !row.hidden) && matches(row, view.query)), [bucket?.list, view.showHidden, view.query])
-  const groups = useMemo(() => groupRows(rows, bucket?.workspaces ?? [], view.query), [rows, bucket?.workspaces, view.query])
+  const groups = useMemo(() => groupRows(rows, bucket?.workspaces ?? [], view.query, bucket?.workspaceOrder ?? []), [rows, bucket?.workspaces, bucket?.workspaceOrder, view.query])
+  const drag = useWorkspaceDrag(groups, paths => { void reorderWorkspaces(source, paths) })
   const selectedId = view.selected[source]
   const turn = transcript.provider === source && transcript.turn !== null ? { ...transcript.turn, sessionId: transcript.key?.slice(source.length + 1) } : undefined
   const name = provider?.label ?? source
@@ -413,6 +498,7 @@ export function SessionList(props) {
                     expanded={view.expanded[group.key] ?? true}
                     visible={visible[group.key] ?? PAGE}
                     menuOpen={menu?.kind === 'group' && menu.group.key === group.key}
+                    drag={drag}
                     onToggle={() => toggleGroup(group.key)}
                     onMore={() => setVisible(v => ({ ...v, [group.key]: (v[group.key] ?? PAGE) + PAGE }))}
                     onLess={() => setVisible(v => ({ ...v, [group.key]: PAGE }))}

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { basename } from 'node:path'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { solidPng } from './png.mjs'
@@ -476,6 +477,47 @@ await step('workspace-pin', async () => {
   if (await page.locator('[class*="dag-projectRow"]').filter({ hasText: 'workspace-pin' }).count() !== 0) throw new Error('pinned workspace was not removed')
   const after = JSON.parse(readFileSync(stateFile, 'utf8'))
   if ((after.workspaces?.claude ?? []).some(w => w.path === dir)) throw new Error('remove did not reach the host store')
+})
+
+await step('workspace-reorder', async () => {
+  const titles = () => page.locator('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"] [class*="dag-title"]').allTextContents()
+  const before = (await titles()).map(text => text.trim())
+  if (before.length < 2) throw new Error(`need two workspaces to reorder, saw ${before.length}`)
+  const stateFile = join(out, 'home', 'agent-cli', 'state.json')
+  const rows = page.locator('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"]')
+  const source = await rows.nth(1).boundingBox()
+  const target = await rows.nth(0).boundingBox()
+  // The browser's own drag: press the second row, move onto the top half of
+  // the first group, capture the insert marker, then release.
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + 3, { steps: 12 })
+  await page.waitForTimeout(300)
+  const marker = await page.locator('[data-slot="sidebar.workspaces"] [class*="dag-dropBefore"]').count()
+  // A capture can end the browser's drag; the release then commits the last marker all the same.
+  await shot('ui-04h-workspace-drag')
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+  const after = (await titles()).map(text => text.trim())
+  if (after[0] !== before[1] || after[1] !== before[0]) throw new Error(`drag did not reorder: ${JSON.stringify(before)} -> ${JSON.stringify(after)}; marker=${marker}`)
+  if (marker !== 1) throw new Error(`insert marker missing during the drag (${marker})`)
+  const stored = JSON.parse(readFileSync(stateFile, 'utf8')).workspaceOrder?.claude ?? []
+  if (stored.length !== before.length || basename(stored[0]) !== after[0]) throw new Error(`order did not reach the host store: ${JSON.stringify(stored)}`)
+  // The list refreshes from the host on a timer; the dragged order must survive it.
+  await page.waitForTimeout(5000)
+  const refreshed = (await titles()).map(text => text.trim())
+  if (refreshed.join('\n') !== after.join('\n')) throw new Error(`order changed on refresh: ${JSON.stringify(refreshed)}`)
+  await shot('ui-04i-workspace-reordered')
+  // Drag it back so the probe leaves the operator's test home as it found it.
+  const back = await rows.nth(1).boundingBox()
+  const home = await rows.nth(0).boundingBox()
+  await page.mouse.move(back.x + back.width / 2, back.y + back.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(home.x + home.width / 2, home.y + 3, { steps: 12 })
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+  const restored = (await titles()).map(text => text.trim())
+  if (restored.join('\n') !== before.join('\n')) throw new Error(`drag back did not restore: ${JSON.stringify(restored)}`)
 })
 
 await step('workspace-pick-guard', async () => {

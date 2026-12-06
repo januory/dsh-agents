@@ -7,7 +7,7 @@ import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
-import { applyOverlay, overlayKey, providerSettings, providerWorkspaces, readState, reportedCapacity, writeState } from './store.js'
+import { applyOverlay, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
 import { expandHome } from './providers/cli.js'
@@ -137,7 +137,7 @@ export function apply(ctx, config) {
         const state = readState()
         const sessions = (await provider.listSessions()).map(summary => applyOverlay(summary, state))
         sessions.sort((a, b) => b.updatedAt - a.updatedAt)
-        return { ok: true, sessions, workspaces: providerWorkspaces(state, providerId) }
+        return { ok: true, sessions, workspaces: providerWorkspaces(state, providerId), workspaceOrder: providerWorkspaceOrder(state, providerId) }
       } catch (error) {
         return failure(error)
       }
@@ -438,6 +438,18 @@ export function apply(ctx, config) {
         state.workspaces[providerId] = workspaces
         writeState(state)
         return { ok: true, workspaces }
+      } catch (error) {
+        return failure(error)
+      }
+    },
+    reorderWorkspaces(providerId, paths) {
+      try {
+        registry.get(providerId)
+        if (!Array.isArray(paths)) throw new Error('agent-cli: workspace order must be an array of paths')
+        const state = readState()
+        state.workspaceOrder[providerId] = normalizeWorkspaceOrder(paths)
+        writeState(state)
+        return { ok: true, workspaceOrder: state.workspaceOrder[providerId] }
       } catch (error) {
         return failure(error)
       }

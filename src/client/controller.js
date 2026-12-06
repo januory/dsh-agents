@@ -15,7 +15,7 @@ export const SOURCES = ['dsh', 'claude', 'codex']
 const VIEW_DEFAULTS = { source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: {} }
 
 function emptyBucket() {
-  return { list: [], workspaces: [], active: {}, loaded: false, loading: false, error: null, at: 0 }
+  return { list: [], workspaces: [], workspaceOrder: [], active: {}, loaded: false, loading: false, error: null, at: 0 }
 }
 
 function transcriptKey(provider, sessionId) {
@@ -190,6 +190,7 @@ export class AgentCliController {
       if (answer.ok) {
         bucket.list = answer.sessions
         bucket.workspaces = answer.workspaces ?? []
+        bucket.workspaceOrder = answer.workspaceOrder ?? []
         bucket.error = null
       } else bucket.error = answer.error
     })
@@ -527,6 +528,18 @@ export class AgentCliController {
   async removeWorkspace(provider, path) {
     const answer = await this.call('removeWorkspace', provider, path)
     if (answer.ok && !this.disposed) this.sessions.update(d => { (d.byProvider[provider] ??= emptyBucket()).workspaces = answer.workspaces })
+    return answer
+  }
+
+  async reorderWorkspaces(provider, paths) {
+    const apply = order => {
+      if (this.disposed) return
+      this.sessions.update(d => { (d.byProvider[provider] ??= emptyBucket()).workspaceOrder = order })
+    }
+    // The list re-renders from this before the host answers, so a drop lands at once.
+    apply(paths)
+    const answer = await this.call('reorderWorkspaces', provider, paths)
+    if (answer.ok) apply(answer.workspaceOrder ?? paths)
     return answer
   }
 

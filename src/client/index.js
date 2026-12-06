@@ -62,6 +62,7 @@ export function apply(ctx) {
     hide: (provider, sessionId, hidden) => controller.hide(provider, sessionId, hidden),
     addWorkspace: (provider, path) => controller.addWorkspace(provider, path),
     removeWorkspace: (provider, path) => controller.removeWorkspace(provider, path),
+    reorderWorkspaces: (provider, paths) => controller.reorderWorkspaces(provider, paths),
     showEarlier: () => controller.showEarlier(),
     send: (provider, request) => controller.send(provider, request),
     cancel: () => controller.cancel(),

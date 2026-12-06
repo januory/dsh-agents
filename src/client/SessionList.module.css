@@ -165,9 +165,57 @@
 }
 
 .group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* The copy of a workspace row that follows the pointer during a drag. */
+.dragPreview {
+  background: var(--dsw-specific-sidebar-fill);
+}
+
+/* Workspace drag insert marker, as dsh draws it: a leading chevron and a 2px
+   rule between groups, positioned so it changes no layout. */
+.dropBefore::before,
+.dropAfter::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  height: 12px;
+  background:
+    linear-gradient(
+      55deg,
+      transparent calc(50% - 1px),
+      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    ) 0 0 / 5px 7px no-repeat,
+    linear-gradient(
+      125deg,
+      transparent calc(50% - 1px),
+      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    ) 0 5px / 5px 7px no-repeat,
+    linear-gradient(
+      var(--dsw-alias-state-business-primary) 0 0
+    ) 4px 5px / calc(100% - 4px) 2px no-repeat;
+  pointer-events: none;
+}
+
+.dropBefore::before {
+  top: -8px;
+}
+
+/* The list clips above its first group, so that boundary's marker sits inside it. */
+.group:first-child.dropBefore::before {
+  top: 0;
+}
+
+.dropAfter::after {
+  bottom: -8px;
 }
 
 .groupBody {
