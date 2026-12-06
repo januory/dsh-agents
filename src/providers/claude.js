@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines } from './cli.js'
 import { headTail, readRange, tailRecords, tailText } from './files.js'
-import { ClaudeLive, claudeUsageOf, mergeTasks, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
+import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -610,6 +610,7 @@ export function createClaudeProvider(config) {
         }
         if (turn === undefined) return
         if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
+          if (frame.message?.usage !== undefined) turn.sink.setContext?.({ contextTokens: claudeContextTokens(frame.message.usage) })
           for (const block of frame.message?.content ?? []) if (block.type === 'tool_use') onToolUse(entry, block, Date.now())
         }
         if (frame.type === 'user' && !frame.parent_tool_use_id) {

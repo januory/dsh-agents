@@ -66,6 +66,7 @@ export class TurnManager {
       seq: 0,
       error: undefined,
       usage: undefined,
+      context: undefined,
       handle: undefined,
       startedAt: Date.now(),
       lastPoll: Date.now(),
@@ -92,6 +93,9 @@ export class TurnManager {
         push(event)
       },
       setSession: sessionId => { turn.sessionId = sessionId },
+      // Context occupancy moves with every assistant step, so it cannot wait
+      // for the settle figure the transcript readers produce.
+      setContext: context => { if (LIVE_STATES.has(turn.status)) turn.context = context },
       finish: result => {
         if (!LIVE_STATES.has(turn.status)) return
         turn.status = result.status
@@ -124,6 +128,7 @@ export class TurnManager {
       sessionId: turn.sessionId,
       error: turn.error,
       usage: turn.usage,
+      context: turn.context,
       seq: turn.seq,
     }
   }

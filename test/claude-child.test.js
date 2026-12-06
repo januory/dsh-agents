@@ -84,6 +84,8 @@ test('one child serves successive turns; a background task outlives the turn and
     const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'BG' })
     const done = await waitStatus(s.turns, first.turnId, ['done'])
     const sessionId = done.sessionId
+    // The fixture's assistant frames report 10 + 5 + 100 + 20 tokens.
+    assert.equal(done.context.contextTokens, 135)
     assert.equal(s.spawns(), 1)
     assert.equal(s.exits(), 0)
     const running = await waitTask(s.provider, sessionId, 'toolu_bg', 'running')

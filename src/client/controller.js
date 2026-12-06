@@ -674,6 +674,9 @@ export class AgentCliController {
           } else d.events[at] = { ...d.events[at], ...event }
         }
         d.turn = { id: turnId, status: answer.status, error: answer.error ?? null, startedAt: d.turn?.startedAt }
+        // Occupancy moves every step; the cumulative figures only come back from
+        // the transcript once the turn settles, so leave them alone here.
+        if (answer.context !== undefined && d.usage !== null) d.usage = { ...d.usage, ...answer.context }
       })
       if (answer.sessionId !== undefined && current.session?.id !== answer.sessionId) {
         this.#adoptSession(current.provider ?? this.view.getSnapshot().source, answer.sessionId, this.pendingCwd ?? current.session?.cwd)

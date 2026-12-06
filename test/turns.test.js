@@ -66,6 +66,30 @@ test('turn manager numbers events, gates approvals and guards one turn per sessi
   turns.dispose()
 })
 
+test('turn manager reports context occupancy as it moves and stops at the settle', async () => {
+  const turns = new TurnManager({ retentionMs: 60_000 })
+  let handle
+  const provider = fakeProvider({
+    async startTurn(request, sink) {
+      sink.setSession('s1')
+      handle = { cancel: () => sink.finish({ status: 'cancelled' }), answer: () => {}, dispose: () => {}, sink }
+      return handle
+    },
+  })
+  const { turnId } = await turns.start(provider, { cwd: '/p', text: 'hi', sessionId: 's1' })
+  assert.equal(turns.poll(turnId, 0).context, undefined)
+  handle.sink.setContext({ contextTokens: 1200 })
+  assert.equal(turns.poll(turnId, 0).context.contextTokens, 1200)
+  handle.sink.setContext({ contextTokens: 3400 })
+  handle.sink.finish({ status: 'done', usage: { inputTokens: 9 } })
+  const poll = turns.poll(turnId, 0)
+  assert.equal(poll.status, 'done')
+  assert.equal(poll.usage.inputTokens, 9)
+  handle.sink.setContext({ contextTokens: 9999 })
+  assert.equal(turns.poll(turnId, 0).context.contextTokens, 3400)
+  turns.dispose()
+})
+
 test('turn manager reports start failures and empty input', async () => {
   const turns = new TurnManager({ retentionMs: 60_000 })
   await assert.rejects(() => turns.start(fakeProvider(), { cwd: '/p', text: '  ' }), /empty/)

@@ -614,7 +614,11 @@ export function createCodexProvider(config) {
               const report = params.tokenUsage
               const last = report?.last ?? report?.total
               if (last) usage = { inputTokens: last.inputTokens, outputTokens: last.outputTokens }
-              if (report !== undefined) threadUsage.set(params.threadId ?? threadId, usageFromReport(report))
+              if (report !== undefined) {
+                const reported = usageFromReport(report)
+                threadUsage.set(params.threadId ?? threadId, reported)
+                sink.setContext?.({ contextTokens: reported.contextTokens, ...(reported.capacity === null ? {} : { capacity: reported.capacity }) })
+              }
               return
             }
             case 'error':

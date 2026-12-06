@@ -303,6 +303,11 @@ export function tasksFromRecords(records) {
   return [...tasks.values()]
 }
 
+/** What one assistant step leaves sitting in the model's context. */
+export function claudeContextTokens(usage) {
+  return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0)
+}
+
 /**
  * Session token totals and context occupancy from the transcript's own usage
  * blocks; the last assistant usage is what still sits in the model's context.
@@ -332,7 +337,7 @@ export function claudeUsageOf(records, capacity) {
     outputTokens += usage.output_tokens ?? 0
     cacheReadTokens += usage.cache_read_input_tokens ?? 0
     cacheWriteTokens += usage.cache_creation_input_tokens ?? 0
-    contextTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0)
+    contextTokens = claudeContextTokens(usage)
   }
   return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, contextTokens, capacity: capacity ?? null, turns, steps }
 }

@@ -71,6 +71,7 @@ test('codex resolves by name, detects, and serves turns through one app-server',
     const done = await waitStatus(s.turns, first.turnId, ['done'])
     assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'echo:hello' && e.done))
     assert.deepEqual(done.usage, { inputTokens: 20, outputTokens: 7 })
+    assert.deepEqual(done.context, { contextTokens: 27, capacity: 128_000 })
     const sessionId = done.sessionId
     assert.ok(sessionId)
 
