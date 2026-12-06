@@ -266,6 +266,101 @@ await step('effort-menu', async () => {
   await page.waitForTimeout(300)
 })
 
+await step('session-model', async () => {
+  const stateFile = join(out, 'home', 'agent-cli', 'state.json')
+  const state = () => JSON.parse(readFileSync(stateFile, 'utf8'))
+  const record = key => state().settings?.sessions?.[key]
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  const rowKeys = await page.locator('[data-row-key^="agent:claude:"]').evaluateAll(els => els.map(el => el.getAttribute('data-row-key')))
+  if (rowKeys.length < 2) {
+    console.log('skip session-model: need two Claude sessions')
+    return
+  }
+  const [rowA, rowB] = rowKeys
+  const keyA = rowA.replace(/^agent:/, '')
+  const keyB = rowB.replace(/^agent:/, '')
+  const openRow = async rowKey => {
+    await page.locator(`[data-row-key="${rowKey}"]`).first().click()
+    await page.waitForTimeout(1200)
+  }
+  const trigger = page.locator('button[aria-label="模型"], button[aria-label="Model"]').first()
+  const chip = async () => ((await trigger.locator('[class*="chipLabel"]').textContent()) ?? '').split('·')[0].trim()
+  const closeMenus = async () => {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+  }
+  // The root menu holds the model and effort panes; the model pane then lists the
+  // CLI default followed by every model the CLI offers.
+  const openModels = async () => {
+    await trigger.click()
+    await page.locator('[role="menu"]').waitFor({ timeout: 5000 })
+    const items = page.locator('[role="menu"] [role="menuitem"]')
+    await items.first().click()
+    await page.waitForFunction(() => document.querySelectorAll('[role="menu"] [role="menuitem"]').length > 2, null, { timeout: 30_000 })
+    await page.waitForTimeout(400)
+    return items
+  }
+  const offered = async () => {
+    const items = await openModels()
+    const labels = (await items.allTextContents()).slice(2).map(text => text.trim())
+    await closeMenus()
+    return labels
+  }
+  const choose = async label => {
+    const items = await openModels()
+    const labels = (await items.allTextContents()).slice(2).map(text => text.trim())
+    const index = labels.indexOf(label)
+    if (index === -1) {
+      await closeMenus()
+      throw new Error(`model "${label}" is not offered: ${JSON.stringify(labels)}`)
+    }
+    await items.nth(index + 2).click()
+    await page.waitForTimeout(600)
+  }
+
+  const beforeA = record(keyA)
+  const beforeB = record(keyB)
+  await openRow(rowA)
+  const original = await chip()
+  const labels = await offered()
+  const other = labels.slice(1).find(label => label !== original)
+  if (other === undefined) {
+    console.log(`skip session-model: the CLI offers no second model (${JSON.stringify(labels)})`)
+    return
+  }
+
+  await choose(other)
+  if ((await chip()) !== other) throw new Error(`session A did not take the pick: ${await chip()}`)
+  if (typeof record(keyA)?.model !== 'string' || record(keyA).model === '') throw new Error(`the pick did not reach the host store: ${JSON.stringify(record(keyA))}`)
+  if (!same(record(keyB), beforeB)) throw new Error(`session B's stored choice moved: ${JSON.stringify(beforeB)} -> ${JSON.stringify(record(keyB))}`)
+
+  await openRow(rowB)
+  const bChip = await chip()
+  if (bChip === other) throw new Error(`session B inherited session A's model: ${bChip}`)
+  const keysBeforeBlank = Object.keys(state().settings?.sessions ?? {})
+  await page.locator('[data-slot="sidebar.session.action"] button[aria-label="新建会话"], [data-slot="sidebar.session.action"] button[aria-label="New session"]').first().click()
+  await page.waitForTimeout(1500)
+  if (Object.keys(state().settings?.sessions ?? {}).join() !== keysBeforeBlank.join()) throw new Error('the blank view persisted a choice it has no session for')
+  if (beforeB === undefined && (await chip()) !== bChip) throw new Error(`the blank view did not start from the provider default: ${await chip()} vs ${bChip}`)
+
+  await openRow(rowA)
+  if ((await chip()) !== other) throw new Error(`session A lost its model across a switch: ${await chip()}`)
+  await shot('ui-04j-session-model')
+
+  // Put the test home's choice back and let the host re-seed the view from it.
+  const now = state()
+  now.settings ??= {}
+  now.settings.sessions ??= {}
+  if (beforeA === undefined) delete now.settings.sessions[keyA]
+  else now.settings.sessions[keyA] = beforeA
+  writeFileSync(stateFile, `${JSON.stringify(now, null, 2)}\n`)
+  await openRow(rowA)
+  if ((await chip()) !== original) throw new Error(`restoring session A did not bring its model back: ${await chip()} vs ${original}`)
+  if (!same(record(keyA), beforeA)) throw new Error(`session A's stored choice was not restored: ${JSON.stringify(beforeA)} -> ${JSON.stringify(record(keyA))}`)
+})
+
 await step('workspace-new-session', async () => {
   const row = page.locator('[class*="dag-projectRow"]').filter({ has: page.locator('button[aria-label*="新建会话"], button[aria-label*="New session in"]') }).first()
   const label = (await row.locator('[class*="dag-title"]').textContent()).trim()
