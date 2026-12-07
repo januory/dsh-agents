@@ -59,7 +59,7 @@
  * @property {string} id
  * @property {string} label
  * @property {() => Promise<{ available: boolean, command: string, version?: string, error?: string }>} detect
- * @property {() => Promise<SessionSummary[]>} listSessions
+ * @property {(options?: { keep?: (sessionId: string) => boolean }) => Promise<SessionSummary[]>} listSessions - `keep` forces a row the provider would otherwise drop as empty
  * @property {(sessionId: string) => Promise<{ session: SessionSummary, events: TurnEvent[] }>} readTranscript
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
  * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string }[]>} [listModels]

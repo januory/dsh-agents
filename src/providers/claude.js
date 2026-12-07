@@ -758,14 +758,17 @@ export function createClaudeProvider(config) {
       }
     },
 
-    async listSessions() {
+    async listSessions({ keep } = {}) {
       const live = liveSessions()
       const summaries = []
       for (const file of transcriptFiles()) {
         try {
           const info = live.get(file.id)
           const summary = summarizeFile(file, info === undefined ? undefined : { live: { ...info, status: info.status, waitingFor: info.waitingFor, entrypoint: info.entrypoint, kind: info.kind } })
-          if (summary.messageCount === 0 && summary.title === '') continue
+          // The summary only reads the head and tail of a transcript, so a long one
+          // whose windows hold nothing but hook attachments looks empty. The host
+          // keeps the ones the user named, which only it knows.
+          if (summary.messageCount === 0 && summary.title === '' && keep?.(summary.id) !== true) continue
           summaries.push(summary)
         } catch {
           // An unreadable transcript is skipped; the rest of the list still loads.

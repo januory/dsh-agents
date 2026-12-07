@@ -137,7 +137,8 @@ export function apply(ctx, config) {
         const provider = registry.get(providerId)
         const state = readState()
         const held = new Set(provider.heldSessions === undefined ? [] : await provider.heldSessions())
-        const sessions = (await provider.listSessions()).map(summary => ({ ...applyOverlay(summary, state), owned: held.has(summary.id) }))
+        const named = id => { const title = state.sessions?.[overlayKey(providerId, id)]?.title; return typeof title === 'string' && title !== '' }
+        const sessions = (await provider.listSessions({ keep: named })).map(summary => ({ ...applyOverlay(summary, state), owned: held.has(summary.id) }))
         sessions.sort((a, b) => b.updatedAt - a.updatedAt)
         return { ok: true, sessions, workspaces: providerWorkspaces(state, providerId), workspaceOrder: providerWorkspaceOrder(state, providerId) }
       } catch (error) {
