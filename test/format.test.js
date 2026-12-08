@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ClaudeLive, mergeTasks, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
-import { codexItemToEvent, codexThreadSummary } from '../src/providers/codex-format.js'
+import { codexItemStamp, codexItemToEvent, codexThreadSummary, orderCodexItems } from '../src/providers/codex-format.js'
+import { groupTurns } from '../src/client/transcript-groups.js'
 
 const iso = ms => new Date(ms).toISOString()
 
@@ -229,4 +230,28 @@ test('transcript hides the CLI task-notification user feed', () => {
     { type: 'user', uuid: 'u2', timestamp: iso(2000), message: { role: 'user', content: 'hello' } },
   ])
   assert.deepEqual(events.map(e => e.text), ['hello'])
+})
+
+test('codex items order by recorded start time, not listing order', () => {
+  const items = [
+    { type: 'agentMessage', id: 'a', text: 'done', startedAtMs: 3000 },
+    { type: 'commandExecution', id: 'c2', command: 'b', startedAtMs: 2200, completedAtMs: 4000 },
+    { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'go' }], startedAtMs: 1000 },
+    { type: 'commandExecution', id: 'c1', command: 'a', startedAtMs: 2000, completedAtMs: 2500 },
+  ]
+  assert.deepEqual(orderCodexItems(items, 0).map(item => item.id), ['u', 'c1', 'c2', 'a'])
+})
+
+test('a command listed after the reply it started before folds into the process run before it', () => {
+  const items = [
+    { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'fix it' }], startedAtMs: 1000 },
+    { type: 'commandExecution', id: 'c1', command: 'a', startedAtMs: 2000, completedAtMs: 2500 },
+    { type: 'agentMessage', id: 'a', text: 'done', startedAtMs: 3000 },
+    { type: 'commandExecution', id: 'c2', command: 'b', startedAtMs: 2200, completedAtMs: 4000 },
+  ]
+  const events = orderCodexItems(items, 0).map(item => codexItemToEvent(item, codexItemStamp(item, 0), true))
+  const turns = groupTurns(events)
+  assert.equal(turns.length, 1)
+  assert.deepEqual(turns[0].segments.map(segment => segment.kind), ['process', 'response'])
+  assert.deepEqual(turns[0].segments[0].events.map(event => event.id), ['c1', 'c2'])
 })

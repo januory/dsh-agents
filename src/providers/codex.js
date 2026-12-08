@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { capture, expandHome, resolveCommand, versionOf } from './cli.js'
 import { tailText } from './files.js'
 import { JsonRpcClient } from './jsonrpc.js'
-import { codexItemToEvent, codexThreadSummary, mergeCodexTasks, tasksFromCodexItems } from './codex-format.js'
+import { codexItemStamp, codexItemToEvent, codexThreadSummary, mergeCodexTasks, orderCodexItems, tasksFromCodexItems } from './codex-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -443,8 +443,8 @@ export function createCodexProvider(config) {
       const entries = await readItems(rpc, id)
       const base = (thread.createdAt ?? 0) * 1000
       const events = []
-      for (const item of entries) {
-        const event = codexItemToEvent(item, item.startedAtMs ?? item.completedAtMs ?? base, true)
+      for (const item of orderCodexItems(entries, base)) {
+        const event = codexItemToEvent(item, codexItemStamp(item, base), true)
         if (event !== undefined) events.push(event)
       }
       const counted = threadUsage.get(id) ?? diskUsage(id)

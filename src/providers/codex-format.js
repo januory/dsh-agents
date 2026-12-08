@@ -229,6 +229,27 @@ export function codexItemToEvent(item, ts, done) {
 }
 
 /**
+ * @param {object} item - app-server ThreadItem
+ * @param {number} base - fallback timestamp (thread creation)
+ * @returns {number}
+ */
+export function codexItemStamp(item, base) {
+  return item.startedAtMs ?? item.completedAtMs ?? base
+}
+
+/**
+ * Order thread items by recorded start time. The app-server can list an item
+ * after a reply that finished before it started (a command still running when
+ * the reply landed); the transcript must follow time, not the listing order.
+ * @param {object[]} items - app-server ThreadItems
+ * @param {number} base - fallback timestamp (thread creation)
+ * @returns {object[]}
+ */
+export function orderCodexItems(items, base) {
+  return [...items].sort((a, b) => codexItemStamp(a, base) - codexItemStamp(b))
+}
+
+/**
  * @param {object} thread - app-server Thread
  * @returns {import('../registry.js').SessionSummary}
  */
