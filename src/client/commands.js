@@ -128,7 +128,9 @@ const TUI_ONLY = new Set([
 export function rpcCommand(text) {
   if (!text.startsWith('/')) return null
   const match = /^\/([^\s/]+)(?:[ \t]+([\s\S]*))?$/.exec(text)
-  if (match === null) return { op: 'unsupported', name: text.slice(1).trim() }
+  // No CLI command name carries a `/`, so a first token with one is a path the
+  // user means to ask about — send it through as a plain message instead.
+  if (match === null) return null
   const raw = match[1]
   const name = raw.toLowerCase()
   const args = (match[2] ?? '').trim()

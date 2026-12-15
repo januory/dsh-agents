@@ -111,6 +111,8 @@ test('rpcCommand runs the commands the Codex transport cannot parse', () => {
   assert.deepEqual(rpcCommand('/rollout'), { op: 'rollout' })
   assert.deepEqual(rpcCommand('/plan'), { op: 'tui', name: 'plan' })
   assert.deepEqual(rpcCommand('/theme'), { op: 'tui', name: 'theme' })
-  assert.deepEqual(rpcCommand('/etc/hosts'), { op: 'unsupported', name: 'etc/hosts' })
+  // A first token carrying a `/` is a path, not a command: it goes out as text.
+  assert.equal(rpcCommand('/etc/hosts'), null)
+  assert.equal(rpcCommand('/usr/lib/foo bar'), null)
   assert.equal(rpcCommand('rename x'), null)
 })
