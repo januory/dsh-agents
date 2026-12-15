@@ -64,6 +64,27 @@ test('merged subagent keeps a stable start so the timer grows, and settles once'
   assert.equal(merged[0].finishedAt - merged[0].startedAt, 5000)
 })
 
+test('timestamped Codex tasks keep their recorded start and finish across polls', () => {
+  const items = [
+    { type: 'commandExecution', id: 'c1', command: 'ls', source: 'unifiedExecStartup', status: 'completed', durationMs: 0, startedAtMs: 1_700_000_000_000, completedAtMs: 1_700_000_005_000 },
+    { type: 'commandExecution', id: 'c2', command: 'sleep 30', source: 'unifiedExecStartup', status: 'inProgress', startedAtMs: 1_700_000_010_000 },
+  ]
+  const fresh = tasksFromCodexItems(items)
+  let tasks = mergeCodexTasks([], fresh, 2_000_000_000_000)
+  const byId = Object.fromEntries(tasks.map(task => [task.id, task]))
+  assert.equal(byId.c1.startedAt, 1_700_000_000_000)
+  assert.equal(byId.c1.finishedAt, 1_700_000_005_000)
+  assert.equal(byId.c2.startedAt, 1_700_000_010_000)
+  tasks = mergeCodexTasks(tasks, tasksFromCodexItems(items), 2_000_000_060_000)
+  const stable = Object.fromEntries(tasks.map(task => [task.id, task]))
+  assert.equal(stable.c1.finishedAt, 1_700_000_005_000)
+  assert.equal(stable.c2.startedAt, 1_700_000_010_000)
+  assert.equal(stable.c2.finishedAt, undefined)
+  const done = tasksFromCodexItems([{ ...items[1], status: 'completed', completedAtMs: 1_700_000_040_000 }])
+  tasks = mergeCodexTasks(tasks, done, 2_000_000_120_000)
+  assert.equal(tasks.find(task => task.id === 'c2').finishedAt, 1_700_000_040_000)
+})
+
 test('codex provider surfaces running subagents and shells, then settles them', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-codex-tasks-'))
   const command = windows ? join(dir, 'fake-codex.cmd') : fixture

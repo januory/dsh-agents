@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { IconChevronDownOutlineRegular, IconFlatListOutlineRegular, Tag, Tooltip, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { IconChevronDownOutlineRegular, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon } from './SourceIcon.jsx'
 import { Composer } from './Composer.jsx'
 import { Transcript, TurnStatus } from './Transcript.jsx'
-import { TasksPanel } from './Tasks.jsx'
+import { EnvironmentSection, TasksPanel } from './Tasks.jsx'
+import { SessionPanelToggle } from './SessionPanelToggle.jsx'
+import { taskActivityStatus } from './labels.js'
 import { RightSidebar } from './RightSidebar.jsx'
 import { SidebarExpandButton } from './SidebarExpandButton.jsx'
 import { isLive, workspaceOptions } from './controller.js'
@@ -34,9 +36,12 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, clearTasks, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
+  const transcriptPolicy = useAgentTranscriptPolicy(s => s)
+  const home = useAgentHost(s => s?.home)
+  const panelId = useId()
   const providers = useAgentProviders(s => s.list)
   const bucket = useAgentSessions(s => s.byProvider[source])
   const defaults = useAgentSettings(s => s.providers[source])
@@ -53,7 +58,11 @@ export function ConversationPage(props) {
   const last = transcript.events[transcript.events.length - 1]
   const scrollRef = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
+  const [newCwd, setNewCwd] = useState('')
   const [atTail, setAtTail] = useState(true)
+  useEffect(() => {
+    if (!isNew) setNewCwd('')
+  }, [isNew, source, session?.id])
   // dsh writes the tab title for its own conversation, so take it over only
   // while a foreign session is open and hand it back the moment we let go.
   const baseTitle = useRef('')
@@ -109,10 +118,18 @@ export function ConversationPage(props) {
   const panelRef = useRef(null)
   const toggleRef = useRef(null)
   const tasks = transcript.tasks ?? []
-  const runningTasks = tasks.filter(task => task.status === 'running').length
+  const activeTasks = tasks.filter(task => {
+    const status = taskActivityStatus(task)
+    return status === 'running' || status === 'attention'
+  })
+  const activeAgents = activeTasks.filter(task => task.kind === 'agent').length
+  const activeJobs = activeTasks.length - activeAgents
+  const sessionCwd = transcript.cwd || session?.cwd || undefined
+  const panelCwd = sessionCwd ?? (isNew ? newCwd || undefined : undefined)
+  const hasPanel = tasks.length > 0 || panelCwd !== undefined
   const blank = isNew && transcript.events.length === 0 && !transcript.sending && transcript.error === null
   const sessionKey = `${source}:${session?.id ?? 'new'}`
-  const panelShown = tasks.length > 0 && overlay === sessionKey
+  const panelShown = hasPanel && overlay === sessionKey
   const togglePanel = () => setOverlay(current => current === sessionKey ? null : sessionKey)
   const sidebarSurface = useAgentSidebar(s => s.bySession[sessionKey])
   const sidebarExpanded = sidebarSurface?.expanded ?? false
@@ -131,10 +148,6 @@ export function ConversationPage(props) {
     if (conversation === null || seat === null) return
     const measure = () => {
       conversation.style.setProperty('--dag-composer-height', `${seat.getBoundingClientRect().height}px`)
-      const toggle = toggleRef.current
-      if (toggle === null) return
-      const left = toggle.getBoundingClientRect().left - conversation.getBoundingClientRect().left
-      conversation.style.setProperty('--dag-panel-left', `${Math.max(8, Math.min(left, conversation.clientWidth - 368))}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -218,6 +231,7 @@ export function ConversationPage(props) {
       onGoal={(op, objective) => goal(source, session?.id, op, objective)}
       onGoalChanged={refreshGoal}
       onRename={rename}
+      onCwdChange={setNewCwd}
       onNew={() => open(source, null, { cwd: transcript.cwd ?? session?.cwd })}
       onReview={target => review(source, session?.id, transcript.cwd ?? session?.cwd, target)}
       onCommand={(providerId, op, arg) => command(providerId, session?.id, transcript.cwd ?? session?.cwd, op, arg)}
@@ -247,23 +261,19 @@ export function ConversationPage(props) {
               <div className={css.title} title={title}>{title}</div>
               {session?.live !== undefined && <Tag tone="warning" className={css.liveTag}>{t('row.elsewhere')}</Tag>}
             </div>
-            {tasks.length > 0 && (
-              <Tooltip label={t(panelShown ? 'task.hidePanel' : 'task.showPanel')} side="bottom" delayMs={400}>
-                <button type="button" ref={toggleRef} className={css.headerJobs} aria-expanded={panelShown} aria-label={t('task.headerCount', { n: tasks.length })} onClick={togglePanel}>
-                  {runningTasks > 0
-                    ? (
-                      <svg className={css.jobsSpinner} viewBox="0 0 16 16" width="12" height="12" aria-hidden>
-                        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="2" />
-                        <path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                      </svg>
-                    )
-                    : <IconFlatListOutlineRegular size={12} />}
-                  <span>{t('task.headerCount', { n: tasks.length })}</span>
-                </button>
-              </Tooltip>
-            )}
           </div>
           <div className={css.headerCorner}>
+            {hasPanel && (
+              <SessionPanelToggle
+                open={panelShown}
+                agents={activeAgents}
+                jobs={activeJobs}
+                panelId={panelId}
+                buttonRef={toggleRef}
+                onToggle={togglePanel}
+                t={t}
+              />
+            )}
             <SidebarExpandButton expanded={sidebarExpanded} onExpand={() => sidebar.setExpanded(sessionKey, true, window.innerWidth)} t={t} />
           </div>
         </div>
@@ -297,7 +307,7 @@ export function ConversationPage(props) {
                       ) : (
                         <>
                           {session?.hasEarlier && <div className={css.truncated}>{t('page.truncated')}</div>}
-                          <Transcript events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onEarlier={showEarlier} />
+                          <Transcript key={transcript.key} events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onEarlier={showEarlier} />
                         </>
                       )}
                   {transcript.turn !== null && transcript.turn.status !== 'done' && (
@@ -327,8 +337,9 @@ export function ConversationPage(props) {
             )}
           </div>
           {panelShown && (
-            <aside className={css.panel} ref={panelRef} aria-label={t('task.title')}>
-              <TasksPanel key={sessionKey} tasks={tasks} t={t} loadOutput={loadTaskOutput} onClear={clearTasks} stopTask={stopTask} />
+            <aside className={css.panel} id={panelId} ref={panelRef} aria-label={t('task.panelName')}>
+              <EnvironmentSection cwd={panelCwd} home={home} t={t} />
+              {tasks.length > 0 && <TasksPanel key={sessionKey} tasks={tasks} t={t} loadOutput={loadTaskOutput} stopTask={stopTask} />}
             </aside>
           )}
         </div>

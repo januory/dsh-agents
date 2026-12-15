@@ -1,0 +1,229 @@
+.trigger {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  --motion: 400ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.trigger:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.trigger[aria-expanded='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .trigger[aria-expanded='true']:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-active);
+  }
+}
+
+.name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.collapse {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow-x: clip;
+  transition: grid-template-columns var(--motion);
+}
+
+.collapse > * {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  transition: padding var(--motion), opacity var(--motion), visibility var(--motion);
+}
+
+.collapse > * > * {
+  flex: none;
+}
+
+.collapse[data-collapsed] {
+  grid-template-columns: 0fr;
+}
+
+.collapse[data-collapsed] > * {
+  padding-inline: 0;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.glyph > * {
+  padding-inline: 6px;
+}
+
+.part > * {
+  position: relative;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+
+@starting-style {
+  .part {
+    grid-template-columns: 0fr;
+  }
+
+  .part > * {
+    padding-inline: 0;
+    opacity: 0;
+  }
+}
+
+.part > *::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  width: 0.5px;
+  height: 11px;
+  background: var(--dsw-alias-border-l3);
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+
+.part:not([data-collapsed]) ~ .part > *::before {
+  opacity: 1;
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.title > * {
+  padding-inline-start: 5px;
+}
+
+@media (max-width: 767px) {
+  .title {
+    display: none;
+  }
+}
+
+.count {
+  width: calc(var(--digits) * 1ch);
+  margin-inline-start: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: width var(--motion), margin var(--motion);
+}
+
+.count:empty {
+  margin-inline-start: 0;
+}
+
+@media not (max-width: 767px) {
+  .title:not([data-collapsed]) {
+    align-self: baseline;
+    line-height: 1;
+  }
+
+  .title:not([data-collapsed]) + .count {
+    align-self: baseline;
+  }
+}
+
+.count::before {
+  content: '\200B';
+}
+
+.count > * {
+  display: inline-block;
+  animation: dag-toggle-emphasize 520ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes dag-toggle-emphasize {
+  from {
+    scale: 1.25;
+  }
+}
+
+.collapse[data-collapsed] .count > * {
+  animation: none;
+}
+
+.glow {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  border-radius: inherit;
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+
+.trigger[data-running] .glow {
+  opacity: 1;
+}
+
+.track {
+  --ring: 1px;
+  display: none;
+  box-sizing: border-box;
+  position: absolute;
+  inset: 0;
+  padding: var(--ring);
+  overflow: clip;
+  border-radius: inherit;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.4;
+}
+
+.track[data-active] {
+  display: block;
+}
+
+.track[data-active]::after {
+  position: absolute;
+  inset: -50%;
+  background: conic-gradient(from 0deg, transparent 0 72%, currentColor 86%, transparent 100%);
+  animation: dag-panel-toggle-glow 5s linear infinite;
+  content: '';
+}
+
+@keyframes dag-panel-toggle-glow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger {
+    --motion: 0s;
+  }
+
+  .count > * {
+    animation: none;
+  }
+
+  .track[data-active] {
+    display: none;
+  }
+}

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { capture, expandHome, resolveCommand, versionOf } from './cli.js'
 import { tailText } from './files.js'
 import { JsonRpcClient } from './jsonrpc.js'
-import { codexItemStamp, codexItemToEvent, codexThreadSummary, mergeCodexTasks, orderCodexItems, tasksFromCodexItems } from './codex-format.js'
+import { codexItemToEvent, codexThreadSummary, codexTurnToEvents, mergeCodexTasks, tasksFromCodexItems } from './codex-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -265,22 +265,26 @@ export function createCodexProvider(config) {
     return threads
   }
 
-  async function readItems(rpc, threadId) {
-    const items = []
+  async function readTurns(rpc, threadId) {
+    const turns = []
     let cursor
     try {
       for (let page = 0; page < ITEMS_MAX_PAGES; page++) {
         const response = await rpc.request('thread/turns/list', { threadId, itemsView: 'full', limit: ITEMS_PAGE, sortDirection: 'asc', ...(cursor === undefined ? {} : { cursor }) })
-        for (const turn of response.data ?? []) items.push(...(turn.items ?? []))
+        turns.push(...(response.data ?? []))
         if (!response.nextCursor) break
         cursor = response.nextCursor
       }
-      return items
+      return turns
     } catch (error) {
       if (!/not supported|unknown method|-32601/i.test(messageOf(error))) throw error
       const { thread } = await rpc.request('thread/read', { threadId, includeTurns: true })
-      return (thread.turns ?? []).flatMap(turn => turn.items ?? [])
+      return thread.turns ?? []
     }
+  }
+
+  async function readItems(rpc, threadId) {
+    return (await readTurns(rpc, threadId)).flatMap(turn => turn.items ?? [])
   }
 
   function usageFromReport(report) {
@@ -440,12 +444,13 @@ export function createCodexProvider(config) {
     async readTranscript(id) {
       const rpc = await ensure()
       const { thread } = await rpc.request('thread/read', { threadId: id })
-      const entries = await readItems(rpc, id)
+      const turns = await readTurns(rpc, id)
       const base = (thread.createdAt ?? 0) * 1000
       const events = []
-      for (const item of orderCodexItems(entries, base)) {
-        const event = codexItemToEvent(item, codexItemStamp(item, base), true)
-        if (event !== undefined) events.push(event)
+      const entries = []
+      for (const turn of turns) {
+        entries.push(...(turn.items ?? []))
+        events.push(...codexTurnToEvents(turn, base))
       }
       const counted = threadUsage.get(id) ?? diskUsage(id)
       const usage = counted === undefined ? null : { ...counted, turns: entries.filter(item => item.type === 'userMessage').length, steps: entries.filter(item => item.type === 'agentMessage').length }
@@ -501,9 +506,21 @@ export function createCodexProvider(config) {
         // The turn's own user echo carries the pasted images; the server's
         // userMessage item would duplicate it without them.
         if (item.type === 'userMessage') return
-        if (item.id !== undefined) rawItems.set(item.id, item)
+        if (item.id !== undefined) {
+          if (item.type === 'commandExecution' || item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') {
+            const stored = { ...item }
+            if (!Number.isFinite(stored.startedAtMs)) {
+              const started = done ? rawItems.get(item.id)?.startedAtMs : ts
+              if (Number.isFinite(started)) stored.startedAtMs = started
+            }
+            if (done && !Number.isFinite(stored.completedAtMs)) stored.completedAtMs = ts
+            rawItems.set(item.id, stored)
+          } else {
+            rawItems.set(item.id, item)
+          }
+        }
         if (item.type === 'commandExecution' || item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') {
-          threadTasks.set(threadId, mergeCodexTasks(threadTasks.get(threadId) ?? [], tasksFromCodexItems([...rawItems.values()])))
+          threadTasks.set(threadId, mergeCodexTasks(threadTasks.get(threadId) ?? [], tasksFromCodexItems([...rawItems.values()]), ts))
         }
         const event = codexItemToEvent(item, ts, done)
         if (event === undefined) return

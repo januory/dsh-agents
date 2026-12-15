@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines, versionOf } from './cli.js'
 import { headTail, readRange, tailRecords, tailText } from './files.js'
-import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
+import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -398,7 +398,7 @@ export function createClaudeProvider(config) {
   }
 
   function notifyTask(entry, { taskId, toolUseId, status, summary, result, outputFile, usage, at }) {
-    const patch = { status, detail: summary, finishedAt: at, taskId }
+    const patch = { status: normalizeTaskStatus(status), detail: summary, finishedAt: at, taskId }
     if (result !== undefined && result !== '') patch.result = result
     if (outputFile) patch.outputFile = outputFile
     if (usage !== undefined) {
@@ -447,7 +447,7 @@ export function createClaudeProvider(config) {
     if (frame.subtype === 'task_updated') {
       const patch = frame.patch ?? {}
       const update = { id: frame.task_id }
-      if (patch.status !== undefined) update.status = patch.status
+      if (patch.status !== undefined) update.status = normalizeTaskStatus(patch.status)
       if (patch.description !== undefined) update.label = patch.description
       // end_time is second-resolution; truncated it can land before the millisecond start clock.
       if (patch.end_time !== undefined) update.finishedAt = Math.max(epochMs(patch.end_time), known?.startedAt ?? 0)

@@ -15,7 +15,7 @@
  * @property {string} id - stable across streaming updates of the same item
  * @property {number} [seq] - assigned by the turn manager for live events
  * @property {number} ts
- * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'error'|'approval'|'question'|'meta'} type
+ * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'turn-start'|'turn-end'|'error'|'approval'|'question'|'meta'} type
  * @property {string} [text]
  * @property {boolean} [done]
  * @property {string} [name] - tool name
@@ -25,6 +25,10 @@
  * @property {boolean} [isError]
  * @property {'start'|'end'} [phase]
  * @property {string} [reason]
+ * @property {string} [turnId] - owning provider turn on boundary events
+ * @property {number} [startedAt] - turn start time in ms on turn-start
+ * @property {number} [endedAt] - turn end time in ms on turn-end
+ * @property {'completed'|'interrupted'|'failed'} [status] - provider turn status on turn-end
  * @property {object} [usage]
  * @property {string} [requestId] - approval request identity
  * @property {string[]} [options] - approval decisions the CLI accepts

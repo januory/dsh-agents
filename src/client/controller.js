@@ -62,7 +62,6 @@ export class AgentCliController {
       cwd: null,
       newNonce: 0,
       tasks: [],
-      clearedTasks: [],
       usage: null,
       tailing: false,
     })
@@ -304,7 +303,6 @@ export class AgentCliController {
         cwd: options?.cwd ?? null,
         newNonce,
         tasks: [],
-        clearedTasks: [],
         usage: null,
       })
       this.#ensureTaskWatch()
@@ -327,7 +325,6 @@ export class AgentCliController {
       cwd: null,
       newNonce,
       tasks: [],
-      clearedTasks: [],
       usage: null,
     })
     this.#ensureTaskWatch()
@@ -352,7 +349,6 @@ export class AgentCliController {
           cwd: null,
           newNonce,
           tasks: [],
-          clearedTasks: [],
           usage: null,
         })
         return
@@ -713,7 +709,7 @@ export class AgentCliController {
       const answer = await this.call('tasks', provider, sessionId)
       if (this.disposed || this.transcript.getSnapshot().session?.id !== sessionId) return
       if (answer.ok && Array.isArray(answer.tasks)) {
-        this.transcript.update(d => { d.tasks = answer.tasks.filter(task => !d.clearedTasks.includes(task.id)) })
+        this.transcript.update(d => { d.tasks = answer.tasks })
         // A background shell writes its result to the transcript only when it
         // settles; re-read the records when the task set changes so the open
         // conversation keeps updating after the turn ended.
@@ -784,13 +780,6 @@ export class AgentCliController {
   #stopTaskWatch() {
     if (this.taskTimer !== undefined) clearInterval(this.taskTimer)
     this.taskTimer = undefined
-  }
-
-  clearSettledTasks() {
-    this.transcript.update(d => {
-      for (const task of d.tasks) if (task.status !== 'running' && !d.clearedTasks.includes(task.id)) d.clearedTasks.push(task.id)
-      d.tasks = d.tasks.filter(task => task.status === 'running')
-    })
   }
 
   loadTaskOutput(taskId) {

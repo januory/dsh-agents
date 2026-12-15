@@ -1,13 +1,16 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, CodeBlock, DisclosureRow, IconCheckOutlineMedium, IconChevronDownOutlineRegular, IconCloseOutlineMedium, IconCodeOutlineMedium, IconEditOutlineMedium, IconFilesDiffOutlineMedium,
-  IconGlobeOutlineMedium, IconSearchOutlineMedium, IconThinkOutlineMedium, IconWarningOutlineMedium, ImageLightbox, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, UserMessageBubble,
+  Button, CodeBlock, DisclosureRow, IconAgentsOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineMedium, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
+  IconCloseOutlineMedium, IconCodeOutlineMedium, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineMedium, IconEditOutlineRegular, IconFilesDiffOutlineMedium, IconGlobeOutlineMedium,
+  IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineMedium, IconSearchOutlineRegular, IconSparkleRegular, IconThinkOutlineMedium, IconThinkOutlineRegular,
+  IconWarningOutlineMedium, ImageLightbox, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon, sourceColor } from './SourceIcon.jsx'
-import { basename, jsonLabels, markdownLabels, runDuration, taskStatusLabel, terminalLabels } from './labels.js'
+import { basename, formatRunDuration, jsonLabels, markdownLabels, runDuration, taskStatusLabel, terminalLabels } from './labels.js'
 import { attachmentUrl } from './uploads.js'
-import { groupTurns } from './transcript-groups.js'
+import { buildTranscript, processTitle, thinkingTitle } from './transcript-groups.js'
+import { presentationPolicyFor } from './transcript-policy.js'
 import css from './Transcript.module.css'
 
 const TOOL_ICONS = {
@@ -148,7 +151,29 @@ const AssistantItem = memo(function AssistantItem({ event, t }) {
   )
 })
 
-const ThinkingItem = memo(function ThinkingItem({ event, t }) {
+function firstLine(text) {
+  const newline = text.indexOf('\n')
+  return newline === -1 ? text : text.slice(0, newline)
+}
+
+function latestCompletedParagraphFirstLine(text) {
+  let summary = ''
+  let paragraphStart = 0
+  const separator = /\r?\n(?:[\t ]*\r?\n)+/g
+  while (true) {
+    const nextParagraph = separator.exec(text)
+    const paragraphEnd = nextParagraph === null ? text.length : nextParagraph.index + nextParagraph[0].indexOf('\n')
+    const newline = text.indexOf('\n', paragraphStart)
+    if (newline !== -1 && newline <= paragraphEnd) {
+      const candidate = text.slice(paragraphStart, newline).trim()
+      if (candidate !== '') summary = candidate
+    }
+    if (nextParagraph === null) return summary
+    paragraphStart = nextParagraph.index + nextParagraph[0].length
+  }
+}
+
+const ThinkingItem = memo(function ThinkingItem({ event, t, preview }) {
   const running = event.done === false
   const [manual, setManual] = useState(null)
   const block = useRef(event.id)
@@ -156,24 +181,36 @@ const ThinkingItem = memo(function ThinkingItem({ event, t }) {
     block.current = event.id
     setManual(null)
   }
-  // Streams open so the thinking reads live; a manual toggle wins until the
-  // next block, and finished blocks rest collapsed.
-  const open = manual ?? running
+  const open = manual ?? false
+  const text = event.text ?? ''
+  const summary = (running ? latestCompletedParagraphFirstLine(text) : firstLine(text)).replaceAll('**', '')
+  const showPreview = !open && summary !== '' && (running || preview)
   return (
-    <DisclosureRow
-      icon={<IconThinkOutlineMedium size={14} />}
-      title={running ? t('thinking.running') : t('thinking.title')}
-      open={open}
-      expandable
-      expandOnRowClick
-      running={running}
-      onToggle={() => setManual(!open)}
-      className={css.disclosure}
-    >
-      <div className={css.disclosureContent}>
-        <MarkdownText text={event.text ?? ''} streaming={event.done === false} variant="compact" labels={markdownLabels(t)} />
-      </div>
-    </DisclosureRow>
+    <div className={css.reasonRoot} data-expanded={open || undefined}>
+      {running && <span className={css.visuallyHidden}>{t('tool.running')}</span>}
+      <DisclosureRow
+        icon={<IconThinkOutlineMedium size={14} />}
+        title={t('thinking.title')}
+        open={open}
+        expandable
+        expandOnRowClick
+        running={running}
+        onToggle={() => setManual(!open)}
+        className={css.disclosure}
+        collapsedContent={showPreview ? (
+          <>
+            <span className={css.reasonSeparator} aria-hidden />
+            <span className={css.reasonSummary} data-streaming={running || undefined}>
+              <span className={css.reasonSummaryText}>{summary}</span>
+            </span>
+          </>
+        ) : undefined}
+      >
+        <div className={css.disclosureContent}>
+          <MarkdownText text={text} streaming={running} variant="compact" labels={markdownLabels(t)} />
+        </div>
+      </DisclosureRow>
+    </div>
   )
 })
 
@@ -355,11 +392,11 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
   )
 })
 
-export function TranscriptItem({ event, t, task, onAnswer, onQuestion, onChoice }) {
+export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice }) {
   switch (event.type) {
     case 'user': return <UserItem event={event} t={t} />
     case 'assistant': return <AssistantItem event={event} t={t} />
-    case 'thinking': return <ThinkingItem event={event} t={t} />
+    case 'thinking': return <ThinkingItem event={event} t={t} preview={policy?.settledReasoningPreview === true} />
     case 'tool': return <ToolItem event={event} t={t} task={task} />
     case 'approval': return <ApprovalItem event={event} t={t} onAnswer={onAnswer} />
     case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
@@ -374,52 +411,309 @@ function flowKind(event) {
   return event.type
 }
 
-// dsh walks a Turn in order: a run of process rows (thinking/tools) folds as a
-// group, an assistant reply flushes that group and stands in its own place, so
-// replies keep their chronological position instead of clumping at the end.
-function TurnProcessHeader({ open, duration, t, onToggle }) {
+const PROCESS_ICONS = {
+  thinking: <IconThinkOutlineRegular />,
+  read: <IconBrowseOutlineRegular size={14} />,
+  readImage: <IconBrowseOutlineRegular size={14} />,
+  search: <IconSearchOutlineRegular size={14} />,
+  edit: <IconEditOutlineRegular size={14} />,
+  write: <IconEditOutlineRegular size={14} />,
+  commands: <IconApiOutlineRegular />,
+  code: <IconCodeOutlineRegular size={14} />,
+  webSearch: <IconGlobeOutlineRegular />,
+  webFetch: <IconBrowseOutlineRegular size={14} />,
+  subagents: <IconAgentsOutlineRegular size={14} />,
+  plan: <IconPlanOutlineRegular />,
+  questions: <IconQuestionOutlineRegular />,
+  tools: <IconSparkleRegular size={14} />,
+  context: <IconContextInjectionOutlineRegular size={14} />,
+}
+
+function sameLiveTitle(left, right) {
+  return left.activity === right.activity && left.detail === right.detail && left.thinking === right.thinking
+}
+
+function useStableLiveTitle(desired, active) {
+  const [displayed, setDisplayed] = useState(desired)
+  const displayedRef = useRef(displayed)
+  const desiredRef = useRef(desired)
+  const atRef = useRef(Date.now())
+  useEffect(() => {
+    desiredRef.current = desired
+    if (!active || sameLiveTitle(displayedRef.current, desired)) return
+    const remaining = 150 - (Date.now() - atRef.current)
+    const commit = () => {
+      const next = desiredRef.current
+      displayedRef.current = next
+      atRef.current = Date.now()
+      setDisplayed(next)
+    }
+    if (remaining <= 0) {
+      commit()
+      return
+    }
+    const timer = setTimeout(commit, remaining)
+    return () => clearTimeout(timer)
+  }, [active, desired.activity, desired.detail, desired.thinking])
+  return active ? displayed : desired
+}
+
+const ProcessGroupHeader = memo(function ProcessGroupHeader({ group, open, bodyId, onToggle, t, policy }) {
+  const closed = group.closed
+  const desired = {
+    activity: group.summary.running ?? 'thinking',
+    detail: group.summary.runningDetail ?? '',
+    thinking: closed || group.summary.running !== undefined ? '' : thinkingTitle(group.summary, t),
+  }
+  const live = useStableLiveTitle(desired, !closed)
+  const label = closed
+    ? processTitle(group.summary, t)
+    : live.activity === 'thinking'
+      ? (live.thinking !== '' ? live.thinking : thinkingTitle(group.summary, t))
+      : t(`message.stepProcess.${live.activity}`)
+  const detail = !closed && policy.liveProcessDetail ? live.detail : ''
+  const title = detail === '' ? label : `${label}${t('message.turnProcess.separator')}${detail}`
+  const activity = closed ? group.summary.counts[0]?.kind ?? 'thinking' : live.activity
   return (
-    <button type="button" className={css.turnProcess} data-open={open || undefined} aria-expanded={open} onClick={onToggle}>
-      <span className={css.turnProcessLabel}>{t('turn.took', { duration })}</span>
-      <IconChevronDownOutlineRegular className={css.turnProcessChevron} />
+    <button
+      type="button"
+      className={css.groupTitle}
+      aria-expanded={open}
+      aria-controls={bodyId}
+      data-process-activity={activity}
+      onClick={event => {
+        event.currentTarget.focus()
+        onToggle()
+      }}
+    >
+      <span className={css.groupLeading} aria-hidden="true">
+        <span className={css.groupIcon}>{PROCESS_ICONS[activity] ?? PROCESS_ICONS.tools}</span>
+        <span className={css.groupChevron}>{open ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}</span>
+      </span>
+      <TextShimmer active={!closed}>
+        <TextShimmer className={css.groupLabel}>{title}</TextShimmer>
+      </TextShimmer>
     </button>
+  )
+})
+
+function ProcessGroup({ group, open, onToggle, t, policy, renderEvent }) {
+  const bodyId = useId()
+  const bodyRef = useRef(null)
+  const contentRef = useRef(null)
+  const followRef = useRef(false)
+  const openedRef = useRef(false)
+  const [edges, setEdges] = useState({ up: false, down: false })
+  const sync = () => {
+    const body = bodyRef.current
+    if (body === null) return
+    const up = body.scrollTop > 1
+    const down = body.scrollTop < body.scrollHeight - body.clientHeight - 1
+    setEdges(prev => (prev.up === up && prev.down === down ? prev : { up, down }))
+  }
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (!open || body === null) {
+      openedRef.current = false
+      followRef.current = false
+      return
+    }
+    if (!openedRef.current) {
+      openedRef.current = true
+      if (group.closed) {
+        body.scrollTop = 0
+        followRef.current = false
+      } else {
+        body.scrollTop = body.scrollHeight
+        followRef.current = true
+      }
+    } else if (followRef.current) {
+      body.scrollTop = body.scrollHeight
+    }
+    sync()
+  }, [open, group.closed, group.events.length])
+  useEffect(() => {
+    if (!open || bodyRef.current === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const body = bodyRef.current
+      if (body === null) return
+      if (followRef.current) body.scrollTop = body.scrollHeight
+      sync()
+    })
+    observer.observe(bodyRef.current)
+    if (contentRef.current !== null) observer.observe(contentRef.current)
+    return () => observer.disconnect()
+  }, [open])
+  const onScroll = () => {
+    const body = bodyRef.current
+    if (body === null) return
+    followRef.current = body.scrollHeight - body.scrollTop - body.clientHeight < 2
+    sync()
+  }
+  const bodyClass = cx(css.groupBody, edges.up && css.groupFadeTop, edges.down && css.groupFadeBottom)
+  return (
+    <div className={css.groupRoot} data-step-process>
+      <ProcessGroupHeader group={group} open={open} bodyId={bodyId} onToggle={onToggle} t={t} policy={policy} />
+      {open && (
+        <div ref={bodyRef} id={bodyId} className={bodyClass} data-step-process-body onScroll={onScroll}>
+          <div ref={contentRef} className={css.groupContent} data-step-process-content>
+            {group.events.map(event => (
+              <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)}>
+                {renderEvent(event)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
-export function Transcript({ events, limit, t, tasks, live, onAnswer, onQuestion, onChoice, onEarlier }) {
+function TurnProcessControl({ turn, open, canCollapse, onToggle, t }) {
+  const stopped = turn.status === 'stopped'
+  const failed = turn.status === 'failed'
+  const duration = turn.durationMs === undefined || stopped || failed ? undefined : formatRunDuration(turn.durationMs, t)
+  const label = stopped
+    ? t('message.stopped')
+    : failed
+      ? t('message.turnProcess.failed')
+      : duration === undefined ? t('message.turnProcess.worked') : t('message.turnProcess.took')
+  const announcement = stopped ? t('message.stopped') : failed ? t('message.turnProcess.failed') : t('message.turnProcess.worked')
+  return (
+    <>
+      <span className={css.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      <button
+        type="button"
+        className={css.turnProcess}
+        data-open={open || undefined}
+        data-turn-process={turn.id}
+        disabled={!canCollapse}
+        aria-expanded={turn.hasContent ? open : undefined}
+        onClick={event => {
+          event.currentTarget.focus()
+          onToggle()
+        }}
+      >
+        <span className={css.turnProcessLabel}>
+          {label}
+          {duration?.map((part, index) => (
+            <span key={index} className={part.numeric ? css.durationNumber : undefined}>{part.text}</span>
+          ))}
+        </span>
+        {canCollapse && <IconChevronDownOutlineRegular className={css.turnProcessChevron} />}
+      </button>
+    </>
+  )
+}
+
+export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onEarlier }) {
   const start = Math.max(0, events.length - limit)
   const shown = events.slice(start)
   const byTool = new Map()
   for (const task of tasks ?? []) if (task.toolUseId !== undefined) byTool.set(task.toolUseId, task)
-  const [manual, setManual] = useState({})
-  const turns = groupTurns(shown)
-  const rows = []
-  const item = event => <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)}><TranscriptItem event={event} t={t} task={byTool.get(event.id)} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} /></div>
-  turns.forEach((turn, i) => {
-    const isLast = i === turns.length - 1
-    const turnLive = isLast && live === true
-    if (turn.user !== undefined) rows.push(item(turn.user))
-    turn.segments.forEach((segment, si) => {
-      if (segment.kind === 'response') {
-        for (const event of segment.events) rows.push(item(event))
-        return
+  const resolved = policy ?? presentationPolicyFor('detailed')
+  const { turns } = buildTranscript(shown, { policy: resolved, live: live === true })
+  const [manualTurns, setManualTurns] = useState({})
+  const [manualGroups, setManualGroups] = useState({})
+  const renderItem = event => (
+    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} />
+  )
+  const views = turns.map(turn => {
+    const foldable = resolved.foldCompletedTurns && turn.closed
+    const canCollapse = foldable && turn.hasContent && !turn.alwaysOpen
+    const stored = manualTurns[turn.key]
+    const open = !foldable || turn.alwaysOpen || !turn.hasContent ? true : (stored ?? turn.deferred)
+    return {
+      turn,
+      foldable,
+      canCollapse,
+      open,
+      collapsed: canCollapse && !open,
+      grouped: resolved.stepGrouping === 'collapsed'
+        || (resolved.stepGrouping === 'history' && turn.closed && !turn.deferred),
+    }
+  })
+  const collapsedSignature = views.filter(view => view.collapsed).map(view => view.turn.key).join('\u0000')
+  useEffect(() => {
+    const hidden = new Set(views.filter(view => view.collapsed)
+      .flatMap(view => view.turn.entries.filter(entry => entry.kind === 'process').map(entry => entry.key)))
+    if (hidden.size === 0) return
+    setManualGroups(prev => {
+      let changed = false
+      const next = {}
+      for (const [key, value] of Object.entries(prev)) {
+        if (hidden.has(key)) changed = true
+        else next[key] = value
       }
-      // dsh: the latest turn stays open until the next input; older turns fold.
-      // A live turn never folds and shows no header.
-      const key = `${turn.id}:${si}`
-      const open = turnLive || (manual[key] ?? isLast)
-      if (!turnLive) {
-        const times = segment.events.map(e => e.ts)
-        const duration = runDuration(Math.max(1000, Math.max(...times) - Math.min(...times)), t)
+      return changed ? next : prev
+    })
+  }, [collapsedSignature])
+  const rows = []
+  for (const { turn, open, canCollapse, collapsed, grouped } of views) {
+    const toggleTurn = () => {
+      setManualTurns(prev => ({ ...prev, [turn.key]: !open }))
+      if (!open) return
+      const keys = new Set(turn.entries.filter(entry => entry.kind === 'process').map(entry => entry.key))
+      setManualGroups(prev => {
+        let changed = false
+        const next = {}
+        for (const [key, value] of Object.entries(prev)) {
+          if (keys.has(key)) changed = true
+          else next[key] = value
+        }
+        return changed ? next : prev
+      })
+    }
+    for (let index = 0; index <= turn.entries.length; index++) {
+      if (turn.closed && index === turn.openingCount) {
         rows.push(
-          <div key={key} className={css.flowItem} data-dag-flow="turnprocess">
-            <TurnProcessHeader open={open} duration={duration} t={t} onToggle={() => setManual(prev => ({ ...prev, [key]: !open }))} />
+          <div key={`${turn.key}:control`} className={css.flowItem} data-dag-flow="turnprocess">
+            <TurnProcessControl turn={turn} open={open} canCollapse={canCollapse} onToggle={toggleTurn} t={t} />
           </div>,
         )
       }
-      if (open || turnLive) for (const event of segment.events) rows.push(item(event))
-    })
-  })
+      if (index === turn.entries.length) break
+      const entry = turn.entries[index]
+      if (collapsed && entry.foldable) continue
+      const afterControl = turn.closed && index === turn.openingCount
+      if (entry.kind === 'process') {
+        if (grouped) {
+          const groupOpen = manualGroups[entry.key] ?? false
+          rows.push(
+            <div key={entry.key} className={css.flowItem} data-dag-flow="group" {...(afterControl ? { 'data-dag-after-control': '' } : {})}>
+              <ProcessGroup
+                group={entry}
+                open={groupOpen}
+                t={t}
+                policy={resolved}
+                renderEvent={renderItem}
+                onToggle={() => setManualGroups(prev => ({ ...prev, [entry.key]: !groupOpen }))}
+              />
+            </div>,
+          )
+        } else {
+          entry.events.forEach((event, memberIndex) => {
+            rows.push(
+              <div
+                key={event.id}
+                className={css.flowItem}
+                data-dag-flow={flowKind(event)}
+                {...(afterControl && memberIndex === 0 ? { 'data-dag-after-control': '' } : {})}
+              >
+                {renderItem(event)}
+              </div>,
+            )
+          })
+        }
+        continue
+      }
+      rows.push(
+        <div key={entry.key} className={css.flowItem} data-dag-flow={flowKind(entry.event)} {...(afterControl ? { 'data-dag-after-control': '' } : {})}>
+          {renderItem(entry.event)}
+        </div>,
+      )
+    }
+  }
   return (
     <div className={css.transcript}>
       {start > 0 && <button type="button" className={css.earlier} onClick={onEarlier}>{t('page.earlier', { n: Math.min(start, 300) })}</button>}

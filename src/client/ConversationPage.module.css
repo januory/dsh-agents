@@ -77,21 +77,27 @@
   overflow: visible;
 }
 
-/* dsh's floating session panel: a menu-tier card at the top of the chat frame's
-   end gutter, stopping above the composer stack. */
-/* Opens under the header's background-task chip, like a detail popover. */
+/* dsh's floating session panel in its overlay form, at the chat frame's top
+   end edge. */
 .panel {
   position: absolute;
   top: 12px;
-  left: var(--dag-panel-left, 8px);
-  width: min(360px, calc(100% - 16px));
-  max-height: calc(100% - var(--dag-composer-height, 152px) - 24px);
+  right: 8px;
   z-index: 9;
   box-sizing: border-box;
+  width: min(280px, calc(100% - 16px));
+  max-height: calc(100% - var(--dag-composer-height, 152px) - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 8px;
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --dsh-scrollbar-track-margin: 12px;
+  padding: 6px calc(8px - 2px - var(--dsh-scrollbar-width, 5px)) 6px 8px;
+  border: 0;
+  border-right: 2px solid transparent;
   border-radius: var(--dsw-radius-lg);
+  color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
   box-shadow: var(--dsw-elevation-prominent);
   animation: dag-panel-enter 160ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -100,7 +106,7 @@
 @keyframes dag-panel-enter {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateX(8px);
   }
 }
 
@@ -121,6 +127,7 @@
   display: flex;
   flex: none;
   align-items: center;
+  gap: 2px;
   margin-left: 8px;
   margin-right: -16px;
 }
@@ -173,44 +180,6 @@
 
 .liveTag {
   flex: none;
-}
-
-/* dsh's header detail chip: the background-task count sits right after the title. */
-.headerJobs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.jobsSpinner {
-  animation: dag-jobs-spin 800ms linear infinite;
-}
-
-@keyframes dag-jobs-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .jobsSpinner {
-    animation-duration: 2400ms;
-  }
-}
-
-@media (hover: hover) {
-  .headerJobs:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
 }
 
 .title {

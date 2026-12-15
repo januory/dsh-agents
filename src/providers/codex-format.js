@@ -54,19 +54,27 @@ function taskStatus(status) {
  */
 export function tasksFromCodexItems(items) {
   const tasks = new Map()
+  const timed = (item, status) => ({
+    ...(Number.isFinite(item.startedAtMs) ? { startedAt: item.startedAtMs } : {}),
+    ...(status !== 'running' && Number.isFinite(item.completedAtMs) ? { finishedAt: item.completedAtMs } : {}),
+  })
   for (const item of items) {
     if (item.type === 'commandExecution') {
       const persistent = item.source === 'unifiedExecStartup' || item.source === 'unifiedExecInteraction'
       if (!persistent && item.status !== 'inProgress') continue
+      const status = taskStatus(item.status)
       tasks.set(item.id, {
         id: item.id, toolUseId: item.id, kind: 'bash', label: item.command ?? '', background: true,
-        status: taskStatus(item.status), tokens: 0, toolUses: 0, durationMs: item.durationMs ?? 0,
+        status, tokens: 0, toolUses: 0, durationMs: item.durationMs ?? 0,
+        ...timed(item, status),
         ...(item.aggregatedOutput ? { detail: cap(item.aggregatedOutput) } : {}),
       })
     } else if (item.type === 'collabAgentToolCall') {
+      const status = taskStatus(item.status)
       tasks.set(item.id, {
         id: item.id, toolUseId: item.id, kind: 'agent', label: item.prompt ?? item.tool ?? '', subagentType: item.tool ?? '', background: true,
-        status: taskStatus(item.status), tokens: 0, toolUses: 0,
+        status, tokens: 0, toolUses: 0,
+        ...timed(item, status),
       })
     } else if (item.type === 'subAgentActivity') {
       const id = item.agentThreadId ?? item.id
@@ -74,6 +82,7 @@ export function tasksFromCodexItems(items) {
       tasks.set(id, {
         id, toolUseId: id, kind: 'agent', label: item.agentPath ?? '', subagentType: item.model ?? '', background: true,
         status, tokens: 0, toolUses: 0,
+        ...timed(item, status),
       })
     }
   }
@@ -93,14 +102,18 @@ export function mergeCodexTasks(previous, fresh, now = Date.now()) {
   const byId = new Map(previous.map(task => [task.id, task]))
   for (const task of fresh) {
     const old = byId.get(task.id)
+    const running = task.status === 'running'
     let startedAt
+    if (Number.isFinite(task.startedAt)) startedAt = task.startedAt
+    else if (old?.startedAt !== undefined) startedAt = old.startedAt
+    else if (task.kind === 'bash' && (task.durationMs ?? 0) > 0) startedAt = now - task.durationMs
+    else startedAt = now
     let finishedAt
-    if (task.kind === 'bash') {
-      startedAt = now - (task.durationMs ?? 0)
-      finishedAt = task.status === 'running' ? undefined : startedAt + (task.durationMs ?? 0)
-    } else {
-      startedAt = old?.startedAt ?? now
-      finishedAt = task.status === 'running' ? undefined : (old?.finishedAt ?? now)
+    if (!running) {
+      if (Number.isFinite(task.finishedAt)) finishedAt = task.finishedAt
+      else if (old?.finishedAt !== undefined) finishedAt = old.finishedAt
+      else if (task.kind === 'bash') finishedAt = startedAt + (task.durationMs ?? 0)
+      else finishedAt = now
     }
     byId.set(task.id, { ...task, startedAt, ...(finishedAt === undefined ? {} : { finishedAt }) })
   }
@@ -246,7 +259,59 @@ export function codexItemStamp(item, base) {
  * @returns {object[]}
  */
 export function orderCodexItems(items, base) {
-  return [...items].sort((a, b) => codexItemStamp(a, base) - codexItemStamp(b))
+  return [...items].sort((a, b) => codexItemStamp(a, base) - codexItemStamp(b, base))
+}
+
+function turnEndStatus(status) {
+  switch (status) {
+    case 'failed': return 'failed'
+    case 'interrupted': return 'interrupted'
+    default: return 'completed'
+  }
+}
+
+/**
+ * Project one Codex app-server Turn to transcript items wrapped in turn
+ * boundary markers, ordered by recorded start time inside the turn.
+ * @param {object} turn - app-server Turn
+ * @param {number} base - fallback timestamp (thread creation)
+ * @returns {import('../registry.js').TurnEvent[]}
+ */
+export function codexTurnToEvents(turn, base) {
+  const turnId = typeof turn.id === 'string' && turn.id !== '' ? turn.id : `turn:${turn.startedAt ?? base}`
+  const startedAt = typeof turn.startedAt === 'number' ? Math.round(turn.startedAt * 1000) : undefined
+  const endedAt = typeof turn.completedAt === 'number' ? Math.round(turn.completedAt * 1000) : undefined
+  const itemBase = startedAt ?? base
+  const events = [{
+    id: `turn:${turnId}:start`,
+    type: 'turn-start',
+    ts: startedAt ?? itemBase,
+    turnId,
+    ...(startedAt === undefined ? {} : { startedAt }),
+  }]
+  let lastTs = startedAt ?? itemBase
+  for (const item of orderCodexItems(turn.items ?? [], itemBase)) {
+    const stamp = codexItemStamp(item, itemBase)
+    const event = codexItemToEvent(item, stamp, true)
+    if (event === undefined) continue
+    events.push(event)
+    if (Number.isFinite(stamp)) lastTs = Math.max(lastTs, stamp)
+  }
+  if (turn.status !== 'inProgress') {
+    let end = endedAt
+    if (end === undefined && startedAt !== undefined && typeof turn.durationMs === 'number') end = startedAt + turn.durationMs
+    const error = typeof turn.error === 'string' ? turn.error : turn.error?.message
+    events.push({
+      id: `turn:${turnId}:end`,
+      type: 'turn-end',
+      ts: end ?? lastTs,
+      turnId,
+      ...(end === undefined ? {} : { endedAt: end }),
+      status: turnEndStatus(turn.status),
+      ...(typeof error === 'string' && error !== '' ? { error } : {}),
+    })
+  }
+  return events
 }
 
 /**

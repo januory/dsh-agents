@@ -87,6 +87,20 @@ export class TurnManager {
       return normalized
     }
     turn.push = push
+    push({ id: `${id}:turn-start`, type: 'turn-start', ts: turn.startedAt, turnId: id, startedAt: turn.startedAt })
+    const endStatus = status => status === 'done' ? 'completed' : status === 'cancelled' ? 'interrupted' : 'failed'
+    const finishTurn = () => {
+      const error = turn.error
+      push({
+        id: `${turn.id}:turn-end`,
+        type: 'turn-end',
+        ts: turn.finishedAt,
+        turnId: turn.id,
+        endedAt: turn.finishedAt,
+        status: endStatus(turn.status),
+        ...(typeof error === 'string' && error !== '' ? { error } : {}),
+      })
+    }
     const sink = {
       emit: event => {
         if (!LIVE_STATES.has(turn.status)) return
@@ -102,6 +116,7 @@ export class TurnManager {
         turn.error = result.error
         turn.usage = result.usage
         turn.finishedAt = Date.now()
+        finishTurn()
       },
     }
     try {
@@ -139,6 +154,14 @@ export class TurnManager {
       turn.handle?.cancel()
       turn.status = 'cancelled'
       turn.finishedAt = Date.now()
+      turn.push({
+        id: `${turn.id}:turn-end`,
+        type: 'turn-end',
+        ts: turn.finishedAt,
+        turnId: turn.id,
+        endedAt: turn.finishedAt,
+        status: 'interrupted',
+      })
     }
     return { ok: true }
   }

@@ -1,5 +1,6 @@
 import { INVOCATIONS, NAMESPACE, PACKAGE, unwrap } from '../remote.js'
 import { AgentCliController } from './controller.js'
+import { TranscriptPrefs } from './transcript-prefs.js'
 import { EN, NS, ZH } from './locales.js'
 import { SourceSwitcher } from './SourceSwitcher.jsx'
 import { SessionList } from './SessionList.jsx'
@@ -23,6 +24,15 @@ export function apply(ctx) {
       return { ok: false, transport: true, error: error instanceof Error ? error.message : String(error) }
     }
   })
+  const transcriptPrefs = new TranscriptPrefs()
+  ctx.inject(['configForms'], scope => {
+    transcriptPrefs.attach(scope.configForms.get('ui-chat'))
+    scope.effect(() => () => { transcriptPrefs.detach() })
+  })
+  const host = {
+    getSnapshot: () => ctx.remote.$host,
+    subscribe: listener => ctx.on('connection/reset', listener),
+  }
 
   // dsh composes the directory flow (native chooser or in-browser browse) into
   // these holes; occupancy tells the add affordance whether a flow can answer.
@@ -35,6 +45,8 @@ export function apply(ctx) {
     agentProviders: controller.providers,
     agentSessions: controller.sessions,
     agentTranscript: controller.transcript,
+    agentTranscriptPolicy: transcriptPrefs.policy,
+    agentHost: host,
     agentSettings: controller.settings,
     agentModels: controller.models,
     agentChrome: controller.chrome,
@@ -79,7 +91,6 @@ export function apply(ctx) {
     goal: (provider, sessionId, op, objective) => controller.goal(provider, sessionId, op, objective),
     goalGet: (provider, sessionId) => controller.goalGet(provider, sessionId),
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),
-    clearTasks: () => controller.clearSettledTasks(),
     sidebar: controller.sidebar.actions,
     saveSettings: providers => controller.saveSettings(providers),
   }

@@ -79,6 +79,55 @@ export function parseClaudeRecords(records) {
       events.push(item)
     } else events[at] = { ...events[at], ...item }
   }
+  let turn = null
+  let unmarked = false
+  let lastContentTs
+  let counter = 0
+  const markContent = time => {
+    if (Number.isFinite(time)) lastContentTs = time
+    if (turn === null) unmarked = true
+    else turn.lastTs = lastContentTs
+  }
+  const closeTurn = (endedAt, status = 'completed') => {
+    if (turn !== null) {
+      const end = endedAt ?? turn.lastTs ?? turn.startedAt
+      events.push({
+        id: `turn:${turn.id}:end`,
+        type: 'turn-end',
+        ts: end,
+        turnId: turn.id,
+        ...(Number.isFinite(end) ? { endedAt: end } : {}),
+        status,
+      })
+      turn = null
+    } else if (unmarked) {
+      const id = `claude-tail:${counter++}`
+      const end = endedAt ?? lastContentTs
+      events.push({
+        id: `turn:${id}:end`,
+        type: 'turn-end',
+        ts: end,
+        turnId: id,
+        ...(Number.isFinite(end) ? { endedAt: end } : {}),
+        status,
+      })
+    }
+    unmarked = false
+  }
+  const openTurn = (time, recordId) => {
+    if (turn !== null) closeTurn(turn.lastTs ?? time)
+    else if (unmarked) closeTurn(lastContentTs)
+    const id = typeof recordId === 'string' && recordId !== '' ? recordId : `claude-turn:${counter++}`
+    turn = { id, startedAt: time, lastTs: time }
+    lastContentTs = time
+    events.push({
+      id: `turn:${id}:start`,
+      type: 'turn-start',
+      ts: time,
+      turnId: id,
+      ...(Number.isFinite(time) ? { startedAt: time } : {}),
+    })
+  }
   for (const record of records) {
     if (record.isSidechain === true) continue
     const time = ts(record.timestamp)
@@ -93,11 +142,15 @@ export function parseClaudeRecords(records) {
         if (text.includes('<command-name>') || text.includes('<local-command-stdout>')) continue
         const imageCount = Array.isArray(content) ? content.filter(b => b.type === 'image').length : 0
         // The CLI feeds completion notifications to the model as user text; the task panel owns that display.
-        if (taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)) put({ id: record.uuid, type: 'user', ts: time, text, ...(imageCount > 0 ? { imageCount } : {}) })
+        if (taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)) {
+          openTurn(time, record.uuid)
+          put({ id: record.uuid, type: 'user', ts: time, text, ...(imageCount > 0 ? { imageCount } : {}) })
+        }
       }
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block.type !== 'tool_result') continue
+          markContent(time)
           const images = toolImagesOf(block.content)
           put({
             id: block.tool_use_id,
@@ -115,6 +168,7 @@ export function parseClaudeRecords(records) {
     }
     if (record.type === 'assistant') {
       const blocks = Array.isArray(record.message?.content) ? record.message.content : []
+      if (blocks.length > 0) markContent(time)
       for (const block of blocks) {
         if (block.type === 'text') put({ id: record.uuid, type: 'assistant', ts: time, text: block.text ?? '', done: true })
         else if (block.type === 'thinking') put({ id: record.uuid, type: 'thinking', ts: time, text: block.thinking ?? '', done: true })
@@ -125,13 +179,23 @@ export function parseClaudeRecords(records) {
       continue
     }
     if (record.type === 'system' && record.subtype === 'compact_boundary') {
+      markContent(time)
       put({ id: record.uuid, type: 'turn', ts: time, phase: 'end', reason: 'compact' })
+      continue
+    }
+    if (record.type === 'system' && record.subtype === 'turn_duration') {
+      closeTurn(time)
+      continue
     }
     if (record.type === 'system' && record.subtype === 'local_command' && String(record.content ?? '').includes('<local-command-stdout>')) {
       const text = String(record.content).replace(/<\/?local-command-stdout>/g, '').trim()
-      if (text !== '') put({ id: record.uuid, type: 'assistant', ts: time, text, done: true })
+      if (text !== '') {
+        markContent(time)
+        put({ id: record.uuid, type: 'assistant', ts: time, text, done: true })
+      }
     }
   }
+  closeTurn(lastContentTs)
   return events
 }
 
@@ -193,6 +257,10 @@ function tagOf(text, tag) {
  * The CLI persists a background task's completion as a queued
  * `<task-notification>` message; the same XML the model later receives.
  */
+export function normalizeTaskStatus(status) {
+  return status === 'stopped' ? 'killed' : status
+}
+
 export function taskNotificationOf(content) {
   if (typeof content !== 'string' || !content.includes('<task-notification>')) return undefined
   const taskId = tagOf(content, 'task-id')
@@ -202,7 +270,7 @@ export function taskNotificationOf(content) {
   return {
     taskId,
     toolUseId,
-    status: tagOf(content, 'status') ?? 'completed',
+    status: normalizeTaskStatus(tagOf(content, 'status') ?? 'completed'),
     summary: tagOf(content, 'summary'),
     result: tagOf(content, 'result'),
     outputFile: tagOf(content, 'output-file'),
@@ -221,7 +289,7 @@ function applyNotification(tasks, notification, at) {
     task = { id: notification.taskId ?? notification.toolUseId, toolUseId: notification.toolUseId, kind: 'task', label: notification.summary ?? '', background: true, startedAt: at, tokens: 0, toolUses: 0, durationMs: 0 }
     tasks.set(task.toolUseId ?? task.id, task)
   }
-  task.status = notification.status
+  task.status = normalizeTaskStatus(notification.status)
   task.finishedAt = at
   if (notification.taskId !== undefined) task.taskId = notification.taskId
   if (notification.summary !== undefined) task.detail = notification.summary
@@ -350,7 +418,19 @@ export function mergeTasks(disk, live) {
     const own = live.find(entry => entry.toolUseId !== undefined && entry.toolUseId === task.toolUseId)
     if (own === undefined) { merged.push({ ...task }); continue }
     seen.add(own.id)
-    merged.push({ ...task, ...own, result: own.result ?? task.result, detail: own.detail ?? task.detail, outputFile: own.outputFile ?? task.outputFile })
+    const combined = { ...task, ...own, result: own.result ?? task.result, detail: own.detail ?? task.detail, outputFile: own.outputFile ?? task.outputFile }
+    // A stop_task notification may reach the transcript while the live child
+    // still advertises the task as running; the settled record wins.
+    if (task.status !== undefined && task.status !== 'running' && (own.status === undefined || own.status === 'running')) {
+      combined.status = task.status
+      combined.finishedAt = task.finishedAt ?? own.finishedAt
+      if (task.detail !== undefined) combined.detail = task.detail
+      if (task.result !== undefined) combined.result = task.result
+      if (task.tokens) combined.tokens = task.tokens
+      if (task.toolUses) combined.toolUses = task.toolUses
+      if (task.durationMs) combined.durationMs = task.durationMs
+    }
+    merged.push(combined)
   }
   for (const task of live) if (!seen.has(task.id)) merged.push({ ...task })
   return merged

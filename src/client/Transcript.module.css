@@ -43,7 +43,7 @@
   --dag-flow-gap: 16px;
 }
 
-.flowItem[data-dag-flow='turnprocess'] + .flowItem {
+.flowItem[data-dag-after-control] {
   --dag-flow-gap: 16px;
 }
 
@@ -67,8 +67,12 @@
   transition: color 100ms ease;
 }
 
+.turnProcess:disabled {
+  cursor: default;
+}
+
 @media (hover: hover) {
-  .turnProcess:hover {
+  .turnProcess:hover:not(:disabled) {
     color: var(--dsw-alias-label-secondary);
   }
 }
@@ -80,6 +84,10 @@
   line-height: calc(24px + var(--dsh-content-font-delta, 0px));
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.durationNumber {
+  font-family: var(--ds-font-family-code);
   font-variant-numeric: tabular-nums;
 }
 
@@ -94,6 +102,198 @@
 
 .turnProcess[data-open] .turnProcessChevron {
   transform: rotate(180deg);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* dsh ChatGroupSeat: process group header and capped body. */
+.groupRoot {
+  min-width: 0;
+}
+
+.groupTitle {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-align: left;
+  cursor: pointer;
+  transition: color 100ms ease;
+}
+
+@media (hover: hover) {
+  .groupTitle:hover {
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+.groupLeading {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+  color: inherit;
+}
+
+.groupLeading svg {
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+}
+
+.groupLeading svg[width='16'] {
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+}
+
+.groupIcon,
+.groupChevron {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 100ms ease;
+}
+
+.groupIcon {
+  opacity: 1;
+}
+
+.groupChevron {
+  opacity: 0;
+}
+
+.groupTitle:focus-visible .groupIcon {
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .groupTitle:hover .groupIcon {
+    opacity: 0;
+  }
+}
+
+.groupTitle:focus-visible .groupChevron {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .groupTitle:hover .groupChevron {
+    opacity: 1;
+  }
+}
+
+.groupTitle[aria-expanded='true'] .groupIcon {
+  opacity: 0;
+}
+
+.groupTitle[aria-expanded='true'] .groupChevron {
+  opacity: 1;
+}
+
+.groupTitle[aria-expanded='true'] {
+  padding-bottom: 8px;
+}
+
+.groupLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupBody {
+  max-height: min(400px, 50vh);
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.groupFadeTop {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+}
+
+.groupFadeBottom {
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+
+.groupFadeTop.groupFadeBottom {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+.groupContent {
+  display: flex;
+  flex-direction: column;
+}
+
+.groupContent > * {
+  flex-shrink: 0;
+}
+
+.groupContent > .flowItem + .flowItem {
+  margin-top: 4px;
+}
+
+/* dsh ReasoningRow: collapsed reasoning preview. */
+.reasonRoot {
+  display: flex;
+  flex-direction: column;
+}
+
+.reasonSeparator {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-caption);
+}
+
+.reasonSummary {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  white-space: nowrap;
+}
+
+.reasonSummaryText {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reasonSummary[data-streaming] {
+  mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+}
+
+.reasonSummary[data-streaming] .reasonSummaryText {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .earlier {

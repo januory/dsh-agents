@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ClaudeLive, mergeTasks, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
-import { codexItemStamp, codexItemToEvent, codexThreadSummary, orderCodexItems } from '../src/providers/codex-format.js'
-import { groupTurns } from '../src/client/transcript-groups.js'
+import { ClaudeLive, mergeTasks, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
+import { codexItemStamp, codexItemToEvent, codexThreadSummary, codexTurnToEvents, orderCodexItems } from '../src/providers/codex-format.js'
+import { buildTranscript } from '../src/client/transcript-groups.js'
+import { presentationPolicyFor } from '../src/client/transcript-policy.js'
 
 const iso = ms => new Date(ms).toISOString()
+const content = events => events.filter(event => event.type !== 'turn-start' && event.type !== 'turn-end')
 
 test('claude records fold text, thinking, tool calls and results', () => {
   const records = [
@@ -15,7 +17,7 @@ test('claude records fold text, thinking, tool calls and results', () => {
     { type: 'assistant', uuid: 'a3', timestamp: iso(2300), message: { content: [{ type: 'text', text: 'done' }] } },
     { type: 'assistant', uuid: 's1', isSidechain: true, timestamp: iso(2400), message: { content: [{ type: 'text', text: 'subagent' }] } },
   ]
-  const events = parseClaudeRecords(records)
+  const events = content(parseClaudeRecords(records))
   assert.deepEqual(events.map(e => e.type), ['user', 'thinking', 'tool', 'assistant'])
   assert.equal(events[2].name, 'Bash')
   assert.equal(events[2].status, 'done')
@@ -31,9 +33,10 @@ test('claude local-command output renders from its system record, not the plumbi
     { type: 'system', subtype: 'local_command', uuid: 'echo', timestamp: iso(1200), content: '/rename', commandRun: {} },
     { type: 'system', subtype: 'local_command', uuid: 'out', timestamp: iso(1300), content: '<local-command-stdout>Session renamed to: x</local-command-stdout>', commandRun: { command: 'rename', args: 'x' } },
   ])
-  assert.deepEqual(events.map(e => e.type), ['assistant'])
-  assert.equal(events[0].id, 'out')
-  assert.equal(events[0].text, 'Session renamed to: x')
+  const items = content(events)
+  assert.deepEqual(items.map(e => e.type), ['assistant'])
+  assert.equal(items[0].id, 'out')
+  assert.equal(items[0].text, 'Session renamed to: x')
 })
 
 test('claude keeps the compact boundary and drops the summary it writes for the model', () => {
@@ -43,7 +46,7 @@ test('claude keeps the compact boundary and drops the summary it writes for the 
     { type: 'user', uuid: 's1', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: iso(1200), message: { content: 'This session is being continued from a previous conversation'.repeat(400) } },
     { type: 'user', uuid: 'u1', timestamp: iso(1300), message: { content: [{ type: 'text', text: 'after' }] } },
   ])
-  assert.deepEqual(events.map(e => [e.type, e.id, e.text]), [['assistant', 'a1', 'before'], ['turn', 'b1', undefined], ['user', 'u1', 'after']])
+  assert.deepEqual(content(events).map(e => [e.type, e.id, e.text]), [['assistant', 'a1', 'before'], ['turn', 'b1', undefined], ['user', 'u1', 'after']])
 })
 
 test('claude images echo on the live user event and count in history', () => {
@@ -64,7 +67,7 @@ test('claude images echo on the live user event and count in history', () => {
     { type: 'user', uuid: 'u2', timestamp: iso(2000), message: { role: 'user', content: [{ type: 'image', source: { type: 'base64' } }] } },
     { type: 'user', uuid: 'u3', isMeta: true, turnCompanion: true, timestamp: iso(2100), message: { role: 'user', content: [{ type: 'text', text: '[Image: source: /tmp/1.png]' }] } },
   ])
-  assert.deepEqual(events.map(e => ({ text: e.text, imageCount: e.imageCount })), [{ text: 'look', imageCount: 2 }, { text: '', imageCount: 1 }])
+  assert.deepEqual(content(events).map(e => ({ text: e.text, imageCount: e.imageCount })), [{ text: 'look', imageCount: 2 }, { text: '', imageCount: 1 }])
   const summary = summarizeClaude({ path: '/p', id: 's', head: [{ type: 'user', uuid: 'm', isMeta: true, timestamp: iso(1), message: { content: '<local-command-caveat>x</local-command-caveat>' } }, { type: 'user', uuid: 'h', timestamp: iso(2), message: { content: 'real prompt' } }], tail: [], size: 1, mtimeMs: 3 })
   assert.equal(summary.title, 'real prompt')
   assert.equal(summary.messageCount, 1)
@@ -214,10 +217,12 @@ test('background tasks and subagents are reconstructed from launch calls and que
   assert.equal(fg.background, false)
   assert.equal(fg.result, 'plan ready')
   assert.equal(taskNotificationOf('no xml here'), undefined)
+  assert.equal(normalizeTaskStatus('stopped'), 'killed')
+  assert.equal(normalizeTaskStatus('completed'), 'completed')
   const live = [{ id: 'toolu_bg', toolUseId: 'toolu_bg', kind: 'bash', label: 'probe', status: 'running', tokens: 0, toolUses: 1, durationMs: 300, startedAt: 1000 }]
   const merged = mergeTasks(tasks, live)
   const mergedBg = merged.find(t => t.toolUseId === 'toolu_bg')
-  assert.equal(mergedBg.status, 'running')
+  assert.equal(mergedBg.status, 'completed')
   assert.equal(mergedBg.toolUses, 1)
   assert.equal(mergedBg.detail, bg.detail)
   assert.equal(merged.length, tasks.length)
@@ -229,7 +234,7 @@ test('transcript hides the CLI task-notification user feed', () => {
     { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' } },
     { type: 'user', uuid: 'u2', timestamp: iso(2000), message: { role: 'user', content: 'hello' } },
   ])
-  assert.deepEqual(events.map(e => e.text), ['hello'])
+  assert.deepEqual(content(events).map(e => e.text), ['hello'])
 })
 
 test('codex items order by recorded start time, not listing order', () => {
@@ -250,8 +255,62 @@ test('a command listed after the reply it started before folds into the process 
     { type: 'commandExecution', id: 'c2', command: 'b', startedAtMs: 2200, completedAtMs: 4000 },
   ]
   const events = orderCodexItems(items, 0).map(item => codexItemToEvent(item, codexItemStamp(item, 0), true))
-  const turns = groupTurns(events)
+  const { turns } = buildTranscript(events, { policy: presentationPolicyFor('detailed') })
   assert.equal(turns.length, 1)
-  assert.deepEqual(turns[0].segments.map(segment => segment.kind), ['process', 'response'])
-  assert.deepEqual(turns[0].segments[0].events.map(event => event.id), ['c1', 'c2'])
+  assert.deepEqual(turns[0].entries.map(entry => entry.kind), ['input', 'process', 'reply'])
+  assert.deepEqual(turns[0].entries[1].events.map(event => event.id), ['c1', 'c2'])
+})
+
+test('a codex turn becomes boundary markers plus ordered items with duration and status', () => {
+  const events = codexTurnToEvents({
+    id: 'turn-a',
+    status: 'completed',
+    startedAt: 10,
+    completedAt: 14,
+    durationMs: 4000,
+    items: [
+      { type: 'agentMessage', id: 'a', text: 'done', startedAtMs: 13000 },
+      { type: 'commandExecution', id: 'c1', command: 'a', startedAtMs: 11000, completedAtMs: 12500, status: 'completed' },
+      { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'go' }], startedAtMs: 10500 },
+    ],
+  }, 0)
+  assert.equal(events[0].type, 'turn-start')
+  assert.equal(events[0].turnId, 'turn-a')
+  assert.equal(events[0].startedAt, 10000)
+  assert.deepEqual(events.slice(1, -1).map(event => event.id), ['u', 'c1', 'a'])
+  const last = events.at(-1)
+  assert.equal(last.type, 'turn-end')
+  assert.equal(last.endedAt, 14000)
+  assert.equal(last.status, 'completed')
+
+  const failed = codexTurnToEvents({ id: 'turn-b', status: 'failed', startedAt: 20, completedAt: 25, error: { message: 'boom' }, items: [] }, 0)
+  assert.equal(failed.at(-1).status, 'failed')
+  assert.equal(failed.at(-1).error, 'boom')
+  const interrupted = codexTurnToEvents({ id: 'turn-c', status: 'interrupted', startedAt: 30, items: [] }, 0)
+  assert.equal(interrupted.at(-1).status, 'interrupted')
+  const running = codexTurnToEvents({ id: 'turn-d', status: 'inProgress', startedAt: 40, items: [] }, 0)
+  assert.equal(running.some(event => event.type === 'turn-end'), false)
+  assert.equal(running[0].startedAt, 40000)
+})
+
+test('claude user prompts open turns and turn_duration closes them', () => {
+  const events = parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: [{ type: 'text', text: 'first' }] } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(2000), message: { content: [{ type: 'text', text: 'reply one' }] } },
+    { type: 'system', subtype: 'turn_duration', uuid: 'd1', timestamp: iso(3000), durationMs: 2000 },
+    { type: 'user', uuid: 'u2', timestamp: iso(4000), message: { role: 'user', content: [{ type: 'text', text: 'second' }] } },
+    { type: 'assistant', uuid: 'a2', timestamp: iso(5000), message: { content: [{ type: 'text', text: 'reply two' }] } },
+  ])
+  assert.deepEqual(events.map(event => event.type), [
+    'turn-start', 'user', 'assistant', 'turn-end', 'turn-start', 'user', 'assistant', 'turn-end',
+  ])
+  assert.equal(events[0].turnId, 'u1')
+  assert.equal(events[3].endedAt, 3000)
+  assert.equal(events[4].turnId, 'u2')
+  assert.equal(events[7].endedAt, 5000)
+  const { turns } = buildTranscript(events, { policy: presentationPolicyFor('detailed') })
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].durationMs, 2000)
+  assert.equal(turns[1].startedAt, 4000)
+  assert.equal(turns[1].endedAt, 5000)
 })

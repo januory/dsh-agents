@@ -23,7 +23,10 @@ test('a streaming turn keeps one buffered entry per id and replays only the late
   try {
     const { turnId } = await turns.start(provider, { cwd: '/tmp', text: 'hi' })
     const replay = turns.poll(turnId, 0)
-    assert.equal(replay.events.length, 2)
+    assert.deepEqual(replay.events.map(event => event.type), ['turn-start', 'user', 'assistant'])
+    const start = replay.events[0]
+    assert.equal(start.turnId, turnId)
+    assert.equal(start.seq, 1)
     const assistant = replay.events.find(event => event.id === 's:1')
     assert.equal(assistant.text, 'final')
     assert.ok(replay.seq >= 1002)

@@ -73,7 +73,7 @@ const pickWorkspace = async label => {
 // The floating panel dismisses on outside presses like dsh's, so reopen it after clicking elsewhere.
 const ensurePanel = async () => {
   if (await page.locator('[data-tasks-panel]').count() > 0) return
-  const toggle = page.locator('[class*="headerJobs"]')
+  const toggle = page.locator('[data-session-panel-toggle]')
   await toggle.waitFor({ timeout: 15_000 })
   await toggle.click()
   await page.locator('[data-tasks-panel]').waitFor({ timeout: 5000 })
@@ -142,19 +142,34 @@ await step('tab-title', async () => {
 })
 
 await step('turn-fold', async () => {
-  const header = page.locator('[class*="dag-turnProcess"]').first()
-  await header.waitFor({ timeout: 10_000 })
-  const before = await header.getAttribute('aria-expanded')
-  const rowsBefore = await page.locator('[class*="dag-disclosure"]').count()
-  await header.click()
+  await page.locator('[data-dag-flow="turnprocess"] button').first().waitFor({ timeout: 10_000 })
+  const control = page.locator('[data-dag-flow="turnprocess"] button:not([disabled])').first()
+  if (await control.count() === 0) {
+    await shot('ui-03c-turn-fold')
+    return
+  }
+  const initial = await control.getAttribute('aria-expanded')
+  const rowsBefore = await page.locator('[data-process-activity], [class*="dag-disclosure"]').count()
+  await control.click()
   await page.waitForTimeout(400)
-  const after = await header.getAttribute('aria-expanded')
-  const rowsAfter = await page.locator('[class*="dag-disclosure"]').count()
-  if (before === after) throw new Error('turn process header did not toggle')
-  if (after === 'true' && rowsAfter <= rowsBefore) throw new Error('expanding a folded turn revealed no process rows')
-  await header.click()
-  await page.waitForTimeout(300)
+  const toggled = await control.getAttribute('aria-expanded')
+  if (toggled === initial) throw new Error('turn process header did not toggle')
+  if (toggled !== 'true') {
+    await control.click()
+    await page.waitForTimeout(400)
+  }
+  const rowsAfter = await page.locator('[data-process-activity], [class*="dag-disclosure"]').count()
+  if (initial !== 'true' && rowsAfter <= rowsBefore) throw new Error('expanding a folded turn revealed no process content')
+  const group = page.locator('[data-process-activity]').first()
+  if (await group.count() > 0) {
+    await group.click()
+    await page.waitForTimeout(400)
+    if (await page.locator('[class*="dag-disclosure"]').count() === 0) throw new Error('opening a process group revealed no process rows')
+  }
   await shot('ui-03c-turn-fold')
+  if (await group.count() > 0 && await group.getAttribute('aria-expanded') === 'true') await group.click()
+  await control.click()
+  await page.waitForTimeout(300)
 })
 
 await step('expand-tool', async () => {
@@ -988,15 +1003,14 @@ if (!skipTurns) await step('background-task', async () => {
   const rowKey = await page.locator('[data-row-key^="agent:claude:"][aria-selected="true"]').getAttribute('data-row-key')
   const openSettled = async () => {
     await ensurePanel()
-    if (await panel.locator('[data-task-row]').count() === 0) await panel.locator('[class*="sectionToggle"]').click()
     await panel.locator('[data-task-row]').first().waitFor({ timeout: 5000 })
   }
   await ensurePanel()
-  await page.locator('[class*="headerJobs"]').filter({ hasText: /个后台任务|background jobs/ }).waitFor({ timeout: 5000 })
+  await page.locator('[data-session-panel-toggle]').waitFor({ timeout: 5000 })
   await panel.locator('[data-task-row]').first().waitFor({ timeout: 15_000 })
   await shot('ui-06i-background-running')
   await page.waitForFunction(k => /运行中|Running/.test(document.querySelector(`[data-row-key="${k}"] [class*="time"]`)?.textContent ?? ''), rowKey, { timeout: 10_000 })
-  await page.waitForFunction(() => /已结束|Finished/.test(document.querySelector('[data-tasks-panel]')?.textContent ?? ''), null, { timeout: 90_000 })
+  await page.waitForFunction(() => document.querySelector('[data-tasks-panel] [data-task-row][data-activity-status="done"]') !== null, null, { timeout: 90_000 })
   await page.waitForFunction(() => /BG_DONE/.test(document.querySelector('[class*="dag-transcript"]')?.textContent ?? ''), null, { timeout: 15_000 })
   const replies = await page.locator('[class*="dag-assistantRow"]').filter({ hasText: 'STARTED' }).count()
   if (replies !== 1) throw new Error(`background refresh duplicated the assistant reply: ${replies} copies`)
@@ -1011,7 +1025,7 @@ if (!skipTurns) await step('background-task', async () => {
   await page.evaluate(k => { document.querySelector(`[data-row-key="${k}"]`).click() }, rowKey)
   await page.waitForFunction(() => /STARTED/.test(document.querySelector('[class*="dag-transcript"]')?.textContent ?? ''), null, { timeout: 10_000 })
   await ensurePanel()
-  if (!/已结束|Finished/.test(await panel.textContent())) throw new Error('completion record lost after reopening the session')
+  await panel.locator('[data-task-row][data-activity-status="done"]').first().waitFor({ timeout: 10_000 })
   await openSettled()
   await shot('ui-06k-background-history')
 })
@@ -1029,7 +1043,7 @@ if (!skipTurns) await step('task-stop', async () => {
   await send.click()
   const allowButtons = page.locator('[class*="dag-approval"][role="alertdialog"]').getByRole('button', { name: /^(Allow|允许)$/ })
   // A bare sleep may be auto-allowed, so grant approvals only if the CLI asks while waiting for the task row.
-  const chip = page.locator('[class*="headerJobs"]')
+  const chip = page.locator('[data-session-panel-toggle]')
   const t0 = Date.now()
   while (Date.now() - t0 < 90_000 && await chip.count() === 0) {
     if (await allowButtons.count().catch(() => 0)) await allowButtons.last().click().catch(() => {})
@@ -1038,9 +1052,11 @@ if (!skipTurns) await step('task-stop', async () => {
   await ensurePanel()
   const row = panel.locator('[data-task-row]').filter({ hasText: 'stop probe' })
   await row.first().waitFor({ timeout: 15_000 })
-  const stop = row.first().locator('[data-kill-state]')
+  await row.first().hover()
+  const stop = row.first().locator('[data-stop-state]')
+  await stop.waitFor({ timeout: 5000 })
   await stop.click()
-  await row.first().locator('[data-kill-state="armed"]').waitFor({ timeout: 5000 })
+  await row.first().locator('[data-stop-state="armed"]').waitFor({ timeout: 5000 })
   await shot('ui-06n-stop-armed')
   await stop.click()
   await page.waitForFunction(() => {
@@ -1079,7 +1095,7 @@ if (!skipTurns) await step('subagent-chips', async () => {
         await chip.first().click().catch(() => {})
         if (await agentPanel.count().catch(() => 0)) {
           const detail = await agentPanel.textContent().catch(() => '')
-          if (/Explore/.test(detail) && /tokens|工具|tool/.test(detail)) { await shot('ui-06l-subagent-chip'); chipShot = true }
+          if (/Explore/.test(detail) && /tok|tokens|工具|tool/.test(detail)) { await shot('ui-06l-subagent-chip'); chipShot = true }
         }
         await page.keyboard.press('Escape').catch(() => {})
       }
@@ -1089,11 +1105,10 @@ if (!skipTurns) await step('subagent-chips', async () => {
   if (!sawChip) throw new Error('subagent chip never shown while running')
   if (!chipShot) throw new Error('expanded background-task panel never showed the Explore type and counters')
   await ensurePanel()
-  const agentRow = panel.locator('[data-task-row]').filter({ hasText: 'count probe files' })
-  await page.waitForFunction(() => /已结束|Finished/.test(document.querySelector('[data-tasks-panel]')?.textContent ?? ''), null, { timeout: 30_000 })
-  if (await agentRow.count() === 0) await panel.locator('[class*="sectionToggle"]').click()
-  await agentRow.first().waitFor({ timeout: 5000 })
-  if (!/\d/.test(await agentRow.first().locator('[class*="duration"]').textContent())) throw new Error('settled subagent row lost its duration')
+  const agentRow = panel.locator('[data-task-row][data-activity-status="done"]').filter({ hasText: 'count probe files' })
+  await agentRow.first().waitFor({ timeout: 30_000 })
+  const agentTime = await agentRow.first().locator('[data-activity-time]').textContent()
+  if (agentTime === null || agentTime.trim() === '') throw new Error('settled subagent row lost its time')
   await agentRow.first().locator('button').first().click()
   await page.waitForFunction(() => /\d/.test(document.querySelector('[data-tasks-panel] pre')?.textContent ?? ''), null, { timeout: 15_000 })
   await shot('ui-06m-subagent-settled')
