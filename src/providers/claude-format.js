@@ -23,18 +23,24 @@ export function resultText(content) {
   }).join('\n')
 }
 
-// Tool results (e.g. Read on an image) carry base64 blocks; store them so the
-// transcript can offer a clickable preview instead of a "[image]" placeholder.
-export function toolImagesOf(content) {
-  if (!Array.isArray(content)) return undefined
+// Base64 image blocks (pasted prompts, or tool results like Read on an image)
+// are stored so the transcript can offer a clickable preview.
+function base64Images(content) {
   const images = []
+  let invalid = 0
+  if (!Array.isArray(content)) return { images, invalid }
   for (const block of content) {
     if (block.type !== 'image') continue
     const source = block.source ?? {}
-    if (source.type !== 'base64' || typeof source.data !== 'string') continue
+    if (source.type !== 'base64' || typeof source.data !== 'string') { invalid++; continue }
     const mediaType = source.media_type ?? 'image/png'
-    try { images.push({ id: saveUpload(mediaType, Buffer.from(source.data, 'base64')), mediaType }) } catch {}
+    try { images.push({ id: saveUpload(mediaType, Buffer.from(source.data, 'base64')), mediaType }) } catch { invalid++ }
   }
+  return { images, invalid }
+}
+
+export function toolImagesOf(content) {
+  const { images } = base64Images(content)
   return images.length > 0 ? images : undefined
 }
 
@@ -157,11 +163,19 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false }
       const content = record.message?.content
       if (record.isMeta !== true && (typeof content === 'string' || Array.isArray(content))) {
         const text = typeof content === 'string' ? content : userTextOf(record.message)
+        // Slash-command plumbing records; the compact boundary row carries the visible outcome.
         if (isCommandPlumbing(text)) continue
-        const imageCount = Array.isArray(content) ? content.filter(b => b.type === 'image').length : 0
         if (isClaudePrompt(record)) {
+          const { images, invalid } = base64Images(content)
           openTurn(time, record.uuid)
-          put({ id: record.uuid, type: 'user', ts: time, text, ...(imageCount > 0 ? { imageCount } : {}) })
+          put({
+            id: record.uuid,
+            type: 'user',
+            ts: time,
+            text,
+            ...(images.length > 0 ? { images } : {}),
+            ...(invalid > 0 ? { imageCount: invalid } : {}),
+          })
         }
       }
       if (Array.isArray(content)) {

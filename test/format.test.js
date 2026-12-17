@@ -1,5 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readUpload } from '../src/uploads.js'
+import { solidPng } from './png.mjs'
 import { ClaudeLive, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
 import { codexItemStamp, codexItemToEvent, codexThreadSummary, codexTurnToEvents, orderCodexItems } from '../src/providers/codex-format.js'
 import { buildTranscript } from '../src/client/transcript-groups.js'
@@ -91,6 +96,36 @@ test('claude images echo on the live user event and count in history', () => {
   const summary = summarizeClaude({ path: '/p', id: 's', head: [{ type: 'user', uuid: 'm', isMeta: true, timestamp: iso(1), message: { content: '<local-command-caveat>x</local-command-caveat>' } }, { type: 'user', uuid: 'h', timestamp: iso(2), message: { content: 'real prompt' } }], tail: [], size: 1, mtimeMs: 3 })
   assert.equal(summary.title, 'real prompt')
   assert.equal(summary.messageCount, 1)
+})
+
+test('user prompt images are stored as attachments for display', () => {
+  const previous = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'dsh-agents-format-'))
+  process.env.DSH_HOME = home
+  try {
+    const png = solidPng(1, 1, [255, 0, 0])
+    const data = png.toString('base64')
+    const events = content(parseClaudeRecords([
+      { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] } },
+      { type: 'user', uuid: 'u2', timestamp: iso(2000), message: { role: 'user', content: [{ type: 'text', text: 'mix' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'image', source: { type: 'base64' } }] } },
+    ]))
+    assert.equal(events[0].images.length, 1)
+    assert.equal(events[0].images[0].mediaType, 'image/png')
+    assert.equal('imageCount' in events[0], false)
+    assert.deepEqual(readUpload(events[0].images[0].id).bytes, png)
+    assert.equal(events[1].images.length, 1)
+    assert.equal(events[1].imageCount, 1)
+    const file = join(home, 'in.png')
+    writeFileSync(file, png)
+    const codex = codexItemToEvent({ type: 'userMessage', id: 'c', content: [{ type: 'text', text: 'hi' }, { type: 'localImage', path: file }] }, 1, true)
+    assert.equal(codex.images.length, 1)
+    assert.equal('imageCount' in codex, false)
+    assert.deepEqual(readUpload(codex.images[0].id).bytes, png)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 test('codex user message counts image and localImage content', () => {

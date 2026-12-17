@@ -140,11 +140,26 @@ export function codexItemToEvent(item, ts, done) {
     case 'userMessage': {
       const parts = Array.isArray(item.content) ? item.content.filter(entry => entry.type === 'text' || entry.type === 'input_text' || entry.type === 'output_text') : item.content
       const text = textOf(parts)
-      const imageCount = (item.content ?? []).filter(entry => entry.type === 'image' || entry.type === 'input_image' || entry.type === 'localImage').length
-      if (text.trim() === '' && imageCount === 0) return undefined
+      const images = []
+      let imageCount = 0
+      for (const entry of item.content ?? []) {
+        if (entry.type === 'localImage') {
+          const found = fileImages(entry.path)
+          if (found) images.push(...found)
+          else imageCount += 1
+        } else if (entry.type === 'image' || entry.type === 'input_image') imageCount += 1
+      }
+      if (text.trim() === '' && images.length === 0 && imageCount === 0) return undefined
       // The turn's own echo in the live buffer uses the clientUserMessageId;
       // matching it here lets a reopen mid-turn merge instead of duplicate it.
-      return { id: item.clientId ?? id, type: 'user', ts, text, ...(imageCount > 0 ? { imageCount } : {}) }
+      return {
+        id: item.clientId ?? id,
+        type: 'user',
+        ts,
+        text,
+        ...(images.length > 0 ? { images } : {}),
+        ...(imageCount > 0 ? { imageCount } : {}),
+      }
     }
     case 'agentMessage': {
       if (item.delivery === 'async' && Array.isArray(item.questions) && item.questions.length > 0) {
