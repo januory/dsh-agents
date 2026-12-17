@@ -35,7 +35,7 @@ export class TurnManager {
   async compact(provider, sessionId) {
     if (typeof provider.compact !== 'function') throw new Error(`agent-cli: ${provider.id} does not support compaction`)
     if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: a session is required')
-    return this.#begin(provider, { sessionId }, (req, sink) => provider.compact(req.sessionId, sink))
+    return this.#begin(provider, { sessionId, compaction: true }, (req, sink) => provider.compact(req.sessionId, sink))
   }
 
   async review(provider, sessionId, target) {
@@ -69,6 +69,7 @@ export class TurnManager {
       error: undefined,
       usage: undefined,
       context: undefined,
+      compaction: request.compaction === true,
       handle: undefined,
       startedAt: Date.now(),
       lastPoll: Date.now(),
@@ -147,6 +148,7 @@ export class TurnManager {
       error: turn.error,
       usage: turn.usage,
       context: turn.context,
+      compaction: turn.compaction,
       seq: turn.seq,
     }
   }

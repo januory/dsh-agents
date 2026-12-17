@@ -39,6 +39,14 @@ test('claude local-command output renders from its system record, not the plumbi
   assert.equal(items[0].text, 'Session renamed to: x')
 })
 
+test('claude keeps a user prompt that merely quotes a command tag', () => {
+  const events = content(parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: 'why does <local-command-stdout> show up in my transcript?' } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1100), message: { content: [{ type: 'text', text: 'answer' }] } },
+  ]))
+  assert.deepEqual(events.map(e => [e.type, e.text]), [['user', 'why does <local-command-stdout> show up in my transcript?'], ['assistant', 'answer']])
+})
+
 test('claude keeps the compact boundary and drops the summary it writes for the model', () => {
   const events = parseClaudeRecords([
     { type: 'assistant', uuid: 'a1', timestamp: iso(1000), message: { content: [{ type: 'text', text: 'before' }] } },
@@ -325,4 +333,22 @@ test('claude user prompts open turns and turn_duration closes them', () => {
   assert.equal(turns[0].durationMs, 2000)
   assert.equal(turns[1].startedAt, 4000)
   assert.equal(turns[1].endedAt, 5000)
+})
+
+test('claude manual compaction closes the open turn and stands outside it', () => {
+  const events = parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: [{ type: 'text', text: 'before' }] } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(2000), message: { content: [{ type: 'text', text: 'reply' }] } },
+    { type: 'system', subtype: 'compact_boundary', uuid: 'b1', timestamp: iso(3000), compactMetadata: { trigger: 'manual', preTokens: 1, postTokens: 1 } },
+    { type: 'user', uuid: 's1', isCompactSummary: true, timestamp: iso(3100), message: { content: 'recap' } },
+    { type: 'user', uuid: 'u2', timestamp: iso(4000), message: { role: 'user', content: [{ type: 'text', text: 'after' }] } },
+    { type: 'assistant', uuid: 'a2', timestamp: iso(5000), message: { content: [{ type: 'text', text: 'reply two' }] } },
+  ])
+  assert.deepEqual(events.map(event => event.type), [
+    'turn-start', 'user', 'assistant', 'turn-end', 'turn', 'turn-start', 'user', 'assistant', 'turn-end',
+  ])
+  assert.equal(events[3].endedAt, 2000)
+  assert.equal(events[4].manual, true)
+  const { turns } = buildTranscript(events, { policy: presentationPolicyFor('detailed') })
+  assert.deepEqual(turns.map(turn => (turn.session === true ? 'compact' : turn.id)), ['u1', 'compact', 'u2'])
 })

@@ -411,7 +411,10 @@ export class AgentCliController {
       d.sending = true
       d.error = null
     })
-    const answer = await this.call('startTurn', provider, { sessionId, cwd: workingDir, text, options, images })
+    // Claude has no compaction RPC, so /compact rides a normal turn; the flag only
+    // tells the status row which label to show while that turn runs.
+    const compaction = text.trim() === '/compact'
+    const answer = await this.call('startTurn', provider, { sessionId, cwd: workingDir, text, options, images, compaction })
     if (this.disposed) return answer
     this.transcript.update(d => { d.sending = false })
     if (!answer.ok) {
@@ -420,7 +423,7 @@ export class AgentCliController {
     }
     this.pendingCwd = workingDir
     if (answer.sessionId !== undefined) this.#adoptSession(provider, answer.sessionId, workingDir)
-    this.#attach(answer.turnId, 0)
+    this.#attach(answer.turnId, 0, undefined, compaction)
     return answer
   }
 
@@ -496,7 +499,7 @@ export class AgentCliController {
       this.transcript.update(d => { d.error = answer.error })
       return answer
     }
-    this.#attach(answer.turnId, 0)
+    this.#attach(answer.turnId, 0, undefined, true)
     return answer
   }
 
@@ -528,6 +531,11 @@ export class AgentCliController {
   async mcp(provider, sessionId, cwd, op, payload) {
     if (sessionId === undefined) return { ok: false, error: 'no-session' }
     return this.call('mcpSession', provider, sessionId, cwd, op, payload)
+  }
+
+  async compactionSummary(provider, sessionId, boundaryId) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    return this.call('compactionSummary', provider, sessionId, boundaryId)
   }
 
   async answer(requestId, decision) {
@@ -624,12 +632,12 @@ export class AgentCliController {
     void this.refreshTasks()
   }
 
-  #attach(turnId, fromSeq, startedAt) {
+  #attach(turnId, fromSeq, startedAt, compaction) {
     this.#stopPolling()
     this.turnId = turnId
     this.pollSeq = fromSeq
     this.pollRetries = 0
-    this.transcript.update(d => { d.turn = { id: turnId, status: 'running', error: null, startedAt: startedAt ?? Date.now() } })
+    this.transcript.update(d => { d.turn = { id: turnId, status: 'running', error: null, startedAt: startedAt ?? Date.now(), compaction: compaction === true } })
     void this.refreshActive()
     this.#ensureTaskWatch()
     void this.#poll()
@@ -681,7 +689,7 @@ export class AgentCliController {
             d.events.push(event)
           } else d.events[at] = { ...d.events[at], ...event }
         }
-        d.turn = { id: turnId, status: answer.status, error: answer.error ?? null, startedAt: d.turn?.startedAt }
+        d.turn = { id: turnId, status: answer.status, error: answer.error ?? null, startedAt: d.turn?.startedAt, compaction: answer.compaction === true }
         // Occupancy moves every step; the cumulative figures only come back from
         // the transcript once the turn settles, so leave them alone here.
         if (answer.context !== undefined && d.usage !== null) d.usage = { ...d.usage, ...answer.context }
@@ -702,6 +710,10 @@ export class AgentCliController {
     if (settledSession !== undefined) void this.markRead(settledProvider, settledSession)
     void this.refreshSessions(settledProvider)
     void this.refreshActive(settledProvider)
+    // A stream carries no frame for everything the CLI writes: a compaction
+    // boundary, a slash command's own output. Re-read disk so those land now
+    // instead of at the next background-task change or session reopen.
+    void this.#refreshTranscriptEvents()
     void this.refreshTasks()
     void this.#refreshUsage()
   }

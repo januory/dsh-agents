@@ -22,7 +22,7 @@ export function createSidebarStore() {
     setWidth: (key, px, viewport) => apply(setWidth, key, px, viewport),
     focusTab: (key, id) => apply(focusTab, key, id),
     addTab: (key, kind) => apply(addTab, key, kind),
-    openKind: (key, kind) => apply(openKind, key, kind),
+    openKind: (key, kind, data, viewport) => apply(openKind, key, kind, data, viewport),
     closeTab: (key, id) => apply(closeTab, key, id),
   }
   return store

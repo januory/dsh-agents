@@ -312,4 +312,78 @@ test('pending approvals and questions stay outside process folding', () => {
   ], { policy: presentationPolicyFor('compact') }).turns[0]
   assert.deepEqual(resolved.entries.map(entry => entry.kind), ['input', 'process', 'reply'])
   assert.deepEqual(resolved.entries[1].events.map(event => event.id), ['c1', 'ap1'])
+
+  // dsh records an answer at the Turn level, so it outlives the process fold.
+  const answered = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    tool('c1', 1200, 'AskUserQuestion', {}),
+    { id: 'q1', type: 'question', ts: 1300, status: 'done', requestId: 'r1', questions: [{ key: 'q', question: 'which?' }], answers: [['yes']] },
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('compact') }).turns[0]
+  assert.deepEqual(answered.entries.map(entry => entry.kind), ['input', 'process', 'interaction', 'reply'])
+  assert.equal(answered.entries[2].foldable, false)
+})
+
+const compact = (id, ts, manual = false) => ({
+  id, type: 'turn', ts, phase: 'end', reason: 'compact', ...(manual ? { manual: true } : {}),
+})
+
+test('manual compaction renders as a standalone row between turns, never in a process group', () => {
+  const { turns } = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+    compact('b1', 2500, true),
+    start('t2', 3000),
+    user('u2', 3100),
+    assistant('a2', 3500, 'done'),
+    end('t2', 4000),
+  ], { policy: presentationPolicyFor('detailed') })
+  assert.equal(turns.length, 3)
+  assert.deepEqual(turns.map(turn => turn.entries.map(entry => entry.kind)), [['input', 'reply'], ['compact'], ['input', 'reply']])
+  assert.equal(turns[1].session, true)
+  assert.equal(turns[1].canCollapse, false)
+  assert.equal(turns[1].entries[0].event.manual, true)
+  assert.equal(turns[0].entries.some(entry => entry.kind === 'process'), false)
+})
+
+test('a manual compaction after a clipped reply stays outside the implicit turn', () => {
+  const { turns } = buildTranscript([
+    assistant('a1', 1000, 'done'),
+    compact('b1', 1100, true),
+    end('clipped', 1150),
+  ], { policy: presentationPolicyFor('detailed') })
+  assert.equal(turns.length, 2)
+  assert.deepEqual(turns[0].entries.map(entry => entry.kind), ['reply'])
+  assert.equal(turns[1].session, true)
+  assert.deepEqual(turns[1].entries.map(entry => entry.kind), ['compact'])
+})
+
+test('automatic compaction stays inside the turn process group like dsh', () => {
+  const { turns } = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    thinking('k1', 1200),
+    compact('b1', 1300),
+    tool('c1', 1400, 'Bash', { command: 'ls' }),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed') })
+  assert.equal(turns.length, 1)
+  assert.deepEqual(turns[0].entries.map(entry => entry.kind), ['input', 'process', 'reply'])
+  assert.deepEqual(turns[0].entries[1].events.map(event => event.id), ['k1', 'b1', 'c1'])
+})
+
+test('live manual compaction splits off the command turn into a standalone row', () => {
+  const { turns } = buildTranscript([
+    user('u1', 1000, '/compact'),
+    compact('b1', 2000, true),
+  ], { policy: presentationPolicyFor('detailed'), live: false })
+  assert.deepEqual(turns.map(turn => [turn.session === true, turn.entries.map(entry => entry.kind)]), [
+    [false, ['input']],
+    [true, ['compact']],
+  ])
 })

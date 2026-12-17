@@ -40,6 +40,7 @@ export const INVOCATIONS = [
   invocation('activeTurns', [jsonParameter('provider')]),
   invocation('models', [jsonParameter('provider')]),
   invocation('transcript', [jsonParameter('provider'), jsonParameter('sessionId')]),
+  invocation('compactionSummary', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('boundaryId')]),
   invocation('tasks', [jsonParameter('provider'), jsonParameter('sessionId')]),
   invocation('taskOutput', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('taskId')]),
   invocation('stopTask', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('taskId')]),

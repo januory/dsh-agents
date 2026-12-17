@@ -233,6 +233,24 @@ test('a local slash command settles from its stdout record without a result fram
   }
 })
 
+test('an auto-compaction summary that quotes a command tag does not settle the live turn', async () => {
+  const s = setup()
+  try {
+    const turn = await s.turns.start(s.provider, { cwd: s.cwd, text: 'AUTOCOMPACT' })
+    const until = Date.now() + 3000
+    while (Date.now() < until && !s.turns.poll(turn.turnId, 0).events.some(e => e.type === 'assistant' && e.text === 'working')) await sleep(10)
+    await sleep(60)
+    const mid = s.turns.poll(turn.turnId, 0)
+    assert.equal(mid.status, 'running')
+    assert.ok(!mid.events.some(e => e.type === 'turn' && e.reason === 'compact'))
+    const done = await waitStatus(s.turns, turn.turnId, ['done'])
+    assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'AFTER_COMPACT'))
+    assert.ok(!done.events.some(e => e.type === 'turn' && e.reason === 'compact'))
+  } finally {
+    s.cleanup()
+  }
+})
+
 test('a string-content command replay consumes the queued message so the result settles', async () => {
   const s = setup()
   try {

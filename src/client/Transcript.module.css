@@ -505,11 +505,6 @@
   box-shadow: var(--dsw-elevation-soft);
 }
 
-.questionResolved {
-  border-color: var(--dsw-alias-border-l2);
-  box-shadow: none;
-}
-
 .questionBlock {
   display: flex;
   flex-direction: column;
@@ -663,18 +658,137 @@
   padding: 8px 12px 0;
 }
 
-.questionAnswered {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 12px 0;
+/* dsh QuestionReplyView: the question sits a tone below the answer, and the
+   header only shows when it differs from the question itself. */
+.questionReply {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.questionReplyList {
+  margin: 0;
+}
+
+.questionReplyList > div + div {
+  margin-top: 12px;
+}
+
+.questionReplyQuestion {
+  display: grid;
+  gap: 3px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.questionReplyHeader {
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+
+.questionReplyAnswer {
+  margin: 4px 0 0;
 }
 
 .compactRow {
-  align-self: center;
+  padding: 2px 0;
+}
+
+.compactButton {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: none;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 16px;
+  transition: color 100ms ease;
+  font: inherit;
+  text-align: left;
+}
+
+.compactButton:not(:disabled) {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .compactButton:hover {
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .compactButton:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.compactLeading {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+  margin-right: 6px;
+  color: inherit;
+}
+
+.compactLeading svg {
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+}
+
+.compactContextIcon,
+.compactOpenIcon {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  justify-content: center;
+}
+
+.compactOpenIcon {
+  opacity: 0;
+}
+
+.compactButton:not(:disabled):focus-visible .compactContextIcon,
+.compactButton:not(:disabled):hover .compactContextIcon {
+  opacity: 0;
+}
+
+.compactButton:not(:disabled):focus-visible .compactOpenIcon,
+.compactButton:not(:disabled):hover .compactOpenIcon {
+  opacity: 1;
+}
+
+.compactTitle {
+  flex: none;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: inherit;
+}
+
+.compactSep {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-caption);
+}
+
+.compactSummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compactButton {
+    transition: none;
+  }
 }
 
 .status {

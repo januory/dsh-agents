@@ -8,6 +8,8 @@ export const SIDEBAR_AUTO_FULLSCREEN = 768
 export const TAB_TYPES = [
   { kind: 'guide', titleKey: 'sidebar.tab.guide', icon: 'compass' },
   { kind: 'mcp', titleKey: 'sidebar.tab.mcp', icon: 'mcp', descriptionKey: 'mcp.guideDescription' },
+  // Reached from a compaction row, so the Start page never offers it.
+  { kind: 'compaction', titleKey: 'sidebar.tab.compaction', icon: 'compact', entry: false },
 ]
 
 export function clampWidth(px, viewport) {
@@ -30,7 +32,9 @@ export function seedSession(viewport) {
 export function sanitizeSession(value) {
   if (value === null || typeof value !== 'object') return undefined
   const tabs = Array.isArray(value.tabs)
-    ? value.tabs.filter(t => t !== null && typeof t === 'object' && typeof t.id === 'string' && typeof t.kind === 'string').map(t => ({ id: t.id, kind: t.kind }))
+    ? value.tabs
+      .filter(t => t !== null && typeof t === 'object' && typeof t.id === 'string' && typeof t.kind === 'string')
+      .map(t => ({ id: t.id, kind: t.kind, ...(typeof t.data?.id === 'string' && t.data.id !== '' ? { data: { id: t.data.id } } : {}) }))
     : []
   if (tabs.length === 0) return undefined
   return {
@@ -89,16 +93,18 @@ export function addTab(state, key, kind = 'guide') {
 }
 
 // The Start page is a doorway: picking a type opens it in the guide tab's place.
-export function openKind(state, key, kind) {
-  return patch(state, key, s => {
+// `data` tells two tabs of one kind apart, so each compaction row keeps its own.
+// It seeds too: a compaction row can be the first thing that opens this panel.
+export function openKind(state, key, kind, data, viewport) {
+  return patch(withSession(state, key, viewport), key, s => {
     const activeIndex = s.tabs.findIndex(t => t.id === s.activeTab)
     const activeIsGuide = activeIndex !== -1 && s.tabs[activeIndex].kind === 'guide'
-    const existing = s.tabs.find(t => t.kind === kind)
+    const existing = s.tabs.find(t => t.kind === kind && t.data?.id === data?.id)
     if (existing !== undefined) {
       const tabs = activeIsGuide ? s.tabs.filter(t => t.id !== s.activeTab) : s.tabs
       return { ...s, tabs, activeTab: existing.id }
     }
-    const tab = { id: newId(), kind }
+    const tab = { id: newId(), kind, ...(data === undefined ? {} : { data }) }
     if (activeIsGuide) {
       const tabs = s.tabs.slice()
       tabs[activeIndex] = tab

@@ -250,6 +250,16 @@ export function apply(ctx, config) {
         return failure(error)
       }
     },
+    async compactionSummary(providerId, sessionId, boundaryId) {
+      try {
+        const provider = registry.get(providerId)
+        if (provider.compactionSummary === undefined) return { ok: false, error: 'unavailable' }
+        const markdown = await provider.compactionSummary(sessionId, boundaryId)
+        return markdown === null ? { ok: false, error: 'notFound' } : { ok: true, markdown }
+      } catch (error) {
+        return failure(error)
+      }
+    },
     async mcpSession(providerId, sessionId, cwd, op, payload) {
       try {
         const provider = registry.get(providerId)

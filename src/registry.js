@@ -65,6 +65,7 @@
  * @property {() => Promise<{ available: boolean, command: string, version?: string, error?: string }>} detect
  * @property {(options?: { keep?: (sessionId: string) => boolean }) => Promise<SessionSummary[]>} listSessions - `keep` forces a row the provider would otherwise drop as empty
  * @property {(sessionId: string) => Promise<{ session: SessionSummary, events: TurnEvent[] }>} readTranscript
+ * @property {(sessionId: string, boundaryId: string) => Promise<string | null>} [compactionSummary] - the summary a compaction boundary wrote for the model
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
  * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string }[]>} [listModels]
  * @property {() => Promise<{ name: string, description?: string, hint?: string }[]>} [listCommands] - native commands the CLI reports for this transport

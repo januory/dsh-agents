@@ -91,6 +91,7 @@ export function apply(ctx) {
     goal: (provider, sessionId, op, objective) => controller.goal(provider, sessionId, op, objective),
     goalGet: (provider, sessionId) => controller.goalGet(provider, sessionId),
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),
+    compactionSummary: (provider, sessionId, boundaryId) => controller.compactionSummary(provider, sessionId, boundaryId),
     sidebar: controller.sidebar.actions,
     saveSettings: providers => controller.saveSettings(providers),
   }

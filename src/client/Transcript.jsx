@@ -1,9 +1,9 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, CodeBlock, DisclosureRow, IconAgentsOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineMedium, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
-  IconCloseOutlineMedium, IconCodeOutlineMedium, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineMedium, IconEditOutlineRegular, IconFilesDiffOutlineMedium, IconGlobeOutlineMedium,
-  IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineMedium, IconSearchOutlineRegular, IconSparkleRegular, IconThinkOutlineMedium, IconThinkOutlineRegular,
-  IconWarningOutlineMedium, ImageLightbox, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, UserMessageBubble,
+  IconChevronRightOutlineRegular, IconCloseOutlineMedium, IconCodeOutlineMedium, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineMedium, IconEditOutlineRegular,
+  IconFilesDiffOutlineMedium, IconGlobeOutlineMedium, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineMedium, IconSearchOutlineRegular,
+  IconSparkleRegular, IconThinkOutlineMedium, IconThinkOutlineRegular, IconWarningOutlineMedium, ImageLightbox, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, Tooltip, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon, sourceColor } from './SourceIcon.jsx'
@@ -303,8 +303,51 @@ function ErrorItem({ event }) {
   )
 }
 
-function CompactItem({ t }) {
-  return <div className={css.compactRow}>{t('turn.compact')}</div>
+/** dsh CompactionItem: a row that opens the checkpoint summary in the sidebar. */
+function CompactItem({ event, t, onOpenCompaction }) {
+  return (
+    <div className={css.compactRow}>
+      <Tooltip label={t('turn.compact.open')} side="top" portal delayMs={200}>
+        <button type="button" className={css.compactButton} onClick={() => onOpenCompaction(event.id)}>
+          <span className={css.compactLeading} aria-hidden>
+            <span className={css.compactContextIcon}><IconApiOutlineRegular /></span>
+            <span className={css.compactOpenIcon}><IconChevronRightOutlineRegular /></span>
+          </span>
+          <span className={css.compactTitle}>{event.manual === true ? t('turn.compact.command') : t('turn.compact')}</span>
+          <span className={css.compactSep} aria-hidden />
+          <span className={css.compactSummary}>{t('turn.compact.landed')}</span>
+        </button>
+      </Tooltip>
+    </div>
+  )
+}
+
+/** dsh QuestionReplyView: the answered batch rests in a user bubble, question above answer. */
+function QuestionReply({ event, sent, t }) {
+  const questions = event.questions ?? []
+  const answers = event.async === true ? sent ?? [] : event.answers ?? []
+  return (
+    <div className={css.userRow}>
+      <div className={css.userStack}>
+        <UserMessageBubble className={css.questionReply} role="group" aria-label={t('question.title')}>
+          <dl className={css.questionReplyList}>
+            {questions.map((q, i) => {
+              const values = (answers[i] ?? []).filter(answer => answer !== '')
+              return (
+                <div key={q.key ?? i}>
+                  <dt className={css.questionReplyQuestion}>
+                    {q.header && q.header !== q.question && <span className={css.questionReplyHeader}>{q.header}</span>}
+                    <span>{q.question}</span>
+                  </dt>
+                  <dd className={css.questionReplyAnswer}>{values.length === 0 ? t('question.skipped') : values.join(', ')}</dd>
+                </div>
+              )
+            })}
+          </dl>
+        </UserMessageBubble>
+      </div>
+    </div>
+  )
 }
 
 const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice }) {
@@ -328,7 +371,6 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
     if (!questions[i].multiSelect) setCustom(prev => prev.map((c, j) => (j === i ? '' : c)))
   }
   const submit = async answers => {
-    if (!pending) return
     if (event.async !== true) { onQuestion(event.requestId, answers); return }
     const text = answers.map(list => list.join(', ')).filter(answer => answer !== '').join('\n')
     if (text.trim() === '' || onChoice === undefined) return
@@ -336,8 +378,9 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
     if (answer?.ok === false) return
     setSent(answers.map(list => list.join(', ')))
   }
+  if (!pending) return <QuestionReply event={event} sent={sent} t={t} />
   return (
-    <div className={cx(css.question, !pending && css.questionResolved)} role={pending ? 'alertdialog' : undefined} aria-label={t('question.title')}>
+    <div className={css.question} role="alertdialog" aria-label={t('question.title')}>
       {questions.map((q, i) => (
         <div key={q.key ?? i} className={css.questionBlock}>
           {q.header && <div className={css.questionEyebrow}>{q.header}</div>}
@@ -347,7 +390,7 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
               const on = selected[i].includes(opt.label)
               return (
                 <div key={opt.label} className={cx(css.questionOptionRow, on && css.questionOptionSelected)}>
-                  <button type="button" className={css.questionOption} disabled={!pending} onClick={() => toggle(i, opt.label)}>
+                  <button type="button" className={css.questionOption} onClick={() => toggle(i, opt.label)}>
                     {q.multiSelect
                       ? <span className={cx(css.questionCheckbox, on && css.questionCheckboxChecked)} aria-hidden>{on && <IconCheckOutlineMedium size={12} />}</span>
                       : <span className={css.questionNumber} aria-hidden>{oi + 1}</span>}
@@ -364,7 +407,6 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
               <input
                 className={css.questionCustom}
                 value={custom[i]}
-                disabled={!pending}
                 placeholder={t('question.other')}
                 aria-label={t('question.other')}
                 onChange={e => {
@@ -377,22 +419,15 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
           </div>
         </div>
       ))}
-      {pending ? (
-        <div className={css.questionFooter}>
-          <Button variant="primary" size="sm" disabled={!complete} onClick={() => submit(questions.map((q, i) => answersFor(i)))}>{t('question.submit')}</Button>
-          {event.async !== true && <Button variant="outline" size="sm" onClick={() => submit(questions.map(() => []))}>{t('question.skip')}</Button>}
-        </div>
-      ) : (
-        <div className={css.questionAnswered}>
-          {(event.async === true ? sent ?? [] : event.answers ?? []).map((list, i) => (list ?? []).length > 0 && <Tag key={i} tone="quiet">{list.join(', ')}</Tag>)}
-          {event.async !== true && (event.answers ?? []).every(list => (list ?? []).length === 0) && <span className={css.muted}>{t('question.skipped')}</span>}
-        </div>
-      )}
+      <div className={css.questionFooter}>
+        <Button variant="primary" size="sm" disabled={!complete} onClick={() => submit(questions.map((q, i) => answersFor(i)))}>{t('question.submit')}</Button>
+        {event.async !== true && <Button variant="outline" size="sm" onClick={() => submit(questions.map(() => []))}>{t('question.skip')}</Button>}
+      </div>
     </div>
   )
 })
 
-export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice }) {
+export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice, onOpenCompaction }) {
   switch (event.type) {
     case 'user': return <UserItem event={event} t={t} />
     case 'assistant': return <AssistantItem event={event} t={t} />
@@ -401,7 +436,7 @@ export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, o
     case 'approval': return <ApprovalItem event={event} t={t} onAnswer={onAnswer} />
     case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
     case 'error': return <ErrorItem event={event} />
-    case 'turn': return event.reason === 'compact' ? <CompactItem t={t} /> : null
+    case 'turn': return event.reason === 'compact' ? <CompactItem event={event} t={t} onOpenCompaction={onOpenCompaction} /> : null
     default: return null
   }
 }
@@ -606,7 +641,7 @@ function TurnProcessControl({ turn, open, canCollapse, onToggle, t }) {
   )
 }
 
-export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onEarlier }) {
+export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, onEarlier }) {
   const start = Math.max(0, events.length - limit)
   const shown = events.slice(start)
   const byTool = new Map()
@@ -616,10 +651,10 @@ export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, on
   const [manualTurns, setManualTurns] = useState({})
   const [manualGroups, setManualGroups] = useState({})
   const renderItem = event => (
-    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} />
+    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} />
   )
   const views = turns.map(turn => {
-    const foldable = resolved.foldCompletedTurns && turn.closed
+    const foldable = resolved.foldCompletedTurns && turn.closed && turn.session !== true
     const canCollapse = foldable && turn.hasContent && !turn.alwaysOpen
     const stored = manualTurns[turn.key]
     const open = !foldable || turn.alwaysOpen || !turn.hasContent ? true : (stored ?? turn.deferred)
@@ -665,7 +700,7 @@ export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, on
       })
     }
     for (let index = 0; index <= turn.entries.length; index++) {
-      if (turn.closed && index === turn.openingCount) {
+      if (turn.closed && !turn.session && index === turn.openingCount) {
         rows.push(
           <div key={`${turn.key}:control`} className={css.flowItem} data-dag-flow="turnprocess">
             <TurnProcessControl turn={turn} open={open} canCollapse={canCollapse} onToggle={toggleTurn} t={t} />
@@ -675,7 +710,7 @@ export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, on
       if (index === turn.entries.length) break
       const entry = turn.entries[index]
       if (collapsed && entry.foldable) continue
-      const afterControl = turn.closed && index === turn.openingCount
+      const afterControl = turn.closed && !turn.session && index === turn.openingCount
       if (entry.kind === 'process') {
         if (grouped) {
           const groupOpen = manualGroups[entry.key] ?? false
@@ -737,7 +772,7 @@ export function TurnStatus({ turn, name, source, t }) {
     return (
       <div className={cx(css.status, css.statusLive)} style={{ '--dag-status-color': sourceColor(source) }}>
         <SourceIcon source={source} size={14} />
-        <TextShimmer active className={css.statusText}>{t('status.workingFor', { name, duration })}</TextShimmer>
+        <TextShimmer active className={css.statusText}>{turn.compaction === true ? t('turn.compact.running') : t('status.workingFor', { name, duration })}</TextShimmer>
       </div>
     )
   }

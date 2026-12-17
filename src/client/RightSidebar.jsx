@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconCloseOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FileTypeIcon, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SIDEBAR_AUTO_FULLSCREEN, SIDEBAR_KEY_STEP, TAB_TYPES, clampWidth } from './sidebar.js'
+import { CompactionSummary } from './CompactionSummary.jsx'
 import { McpPanel } from './McpPanel.jsx'
 import css from './RightSidebar.module.css'
 
@@ -41,9 +42,12 @@ function McpGlyph({ size = 16, className }) {
   )
 }
 
-const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph }
+// dsh's compaction summary tab is a Markdown document, so it wears the Markdown file icon.
+const MarkdownTabGlyph = props => <FileTypeIcon kind="markdown" {...props} />
 
-export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp }) {
+const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph, compact: MarkdownTabGlyph }
+
+export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp, compactionSummary }) {
   const surface = useSidebar(s => s.bySession[sessionKey])
   const [viewport, setViewport] = useState(() => window.innerWidth)
   const drag = useRef(null)
@@ -145,11 +149,11 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
               ? (
                 <div className={css.guide} data-sidebar-guide>
                   <span className={css.hero} aria-hidden="true"><CompassGlyph size={56} /></span>
-                  {TAB_TYPES.filter(type => type.kind !== 'guide').map(type => {
+                  {TAB_TYPES.filter(type => type.kind !== 'guide' && type.entry !== false).map(type => {
                     const Icon = TAB_ICONS[type.icon] ?? CompassGlyph
                     return (
                       <div key={type.kind} className={css.entryCell}>
-                        <button type="button" className={css.entry} data-sidebar-guide-entry={type.kind} onClick={() => actions.openKind(sessionKey, type.kind)}>
+                        <button type="button" className={css.entry} data-sidebar-guide-entry={type.kind} onClick={() => actions.openKind(sessionKey, type.kind, undefined, viewport)}>
                           <span className={css.entryIcon}><Icon size={26} /></span>
                           <span className={css.entryText}>
                             <span className={css.entryTitle}>{t(type.titleKey)}</span>
@@ -163,7 +167,9 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
               )
               : active.kind === 'mcp'
                 ? <McpPanel key={sessionKey} provider={provider} sessionId={sessionId} cwd={cwd} mcp={mcp} t={t} />
-                : <p className={css.unavailable} data-sidebar-right-unavailable>{t('sidebar.tab.unavailable')}</p>}
+                : active.kind === 'compaction'
+                  ? <CompactionSummary key={`${sessionKey}:${active.data?.id ?? ''}`} provider={provider} sessionId={sessionId} boundaryId={active.data?.id} summary={compactionSummary} t={t} />
+                  : <p className={css.unavailable} data-sidebar-right-unavailable>{t('sidebar.tab.unavailable')}</p>}
           </div>
         </div>
       </div>

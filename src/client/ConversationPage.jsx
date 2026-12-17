@@ -36,7 +36,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -131,6 +131,10 @@ export function ConversationPage(props) {
   const sessionKey = `${source}:${session?.id ?? 'new'}`
   const panelShown = hasPanel && overlay === sessionKey
   const togglePanel = () => setOverlay(current => current === sessionKey ? null : sessionKey)
+  const openCompaction = boundaryId => {
+    sidebar.openKind(sessionKey, 'compaction', { id: boundaryId }, window.innerWidth)
+    sidebar.setExpanded(sessionKey, true, window.innerWidth)
+  }
   const sidebarSurface = useAgentSidebar(s => s.bySession[sessionKey])
   const sidebarExpanded = sidebarSurface?.expanded ?? false
   const sidebarWidth = sidebarSurface?.width ?? 0
@@ -307,7 +311,7 @@ export function ConversationPage(props) {
                       ) : (
                         <>
                           {session?.hasEarlier && <div className={css.truncated}>{t('page.truncated')}</div>}
-                          <Transcript key={transcript.key} events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onEarlier={showEarlier} />
+                          <Transcript key={transcript.key} events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onOpenCompaction={openCompaction} onEarlier={showEarlier} />
                         </>
                       )}
                   {transcript.turn !== null && transcript.turn.status !== 'done' && (
@@ -346,7 +350,7 @@ export function ConversationPage(props) {
       </div>
       </div>
       <div className={css.rightbar}>
-        <RightSidebar sessionKey={sessionKey} useSidebar={useAgentSidebar} actions={sidebar} t={t} provider={source} sessionId={session?.id} cwd={transcript.cwd ?? session?.cwd} mcp={mcp} />
+        <RightSidebar sessionKey={sessionKey} useSidebar={useAgentSidebar} actions={sidebar} t={t} provider={source} sessionId={session?.id} cwd={transcript.cwd ?? session?.cwd} mcp={mcp} compactionSummary={compactionSummary} />
       </div>
     </div>
   )

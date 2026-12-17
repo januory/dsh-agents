@@ -193,6 +193,17 @@ rl.on('line', line => {
     out({ type: 'user', session_id: sessionId, message: { role: 'user', content: stdout } })
     return
   }
+  if (text === 'AUTOCOMPACT') {
+    assistant([{ type: 'text', text: 'working' }])
+    const boundary = randomUUID()
+    record({ type: 'system', subtype: 'compact_boundary', uuid: boundary, compactMetadata: { trigger: 'auto' } })
+    out({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, uuid: boundary, compactMetadata: { trigger: 'auto' } })
+    const summary = 'This session is being continued from a previous conversation that ran out of context.\nIt notes the parser skips <local-command-stdout> records.'
+    record({ type: 'user', uuid: randomUUID(), isCompactSummary: true, message: { role: 'user', content: summary } })
+    out({ type: 'user', session_id: sessionId, isCompactSummary: true, message: { role: 'user', content: [{ type: 'text', text: summary }] } })
+    setTimeout(() => { assistant([{ type: 'text', text: 'AFTER_COMPACT' }]); result('AFTER_COMPACT') }, 150)
+    return
+  }
   if (text === '/missing-command') {
     out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "/missing-command isn't available in this environment." }], usage: { input_tokens: 0, output_tokens: 0 } } })
     out({ type: 'result', subtype: 'success', is_error: false, result: "/missing-command isn't available in this environment.", num_turns: 0, duration_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, session_id: sessionId })

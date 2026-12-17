@@ -52,14 +52,31 @@ export function userTextOf(message) {
   return content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
 }
 
+// Slash-command plumbing opens with the CLI's wrapper tag; a prompt that only quotes the tag is a real message.
+function isCommandPlumbing(text) {
+  const trimmed = text.trimStart()
+  return trimmed.startsWith('<command-name>') || trimmed.startsWith('<local-command-stdout>')
+}
+
 // Claude flags synthetic companions (image-source notes, caveats, reminders) isMeta; nobody typed them.
 function isHumanUser(record) {
   if (record.type !== 'user' || record.isSidechain === true || record.isMeta === true) return false
   const content = record.message?.content
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
-  if (text.includes('<command-name>') || text.includes('<local-command-stdout>')) return false
+  if (isCommandPlumbing(text)) return false
   if (typeof content === 'string') return true
   return Array.isArray(content) && content.some(block => block.type === 'text')
+}
+
+// A record that opens a turn: the human prompt, not CLI plumbing or a model-facing replay.
+export function isClaudePrompt(record) {
+  if (record.type !== 'user' || record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true) return false
+  const content = record.message?.content
+  if (typeof content !== 'string' && !Array.isArray(content)) return false
+  const text = typeof content === 'string' ? content : userTextOf(record.message)
+  if (isCommandPlumbing(text)) return false
+  const imageCount = Array.isArray(content) ? content.filter(block => block.type === 'image').length : 0
+  return taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)
 }
 
 /**
@@ -138,11 +155,9 @@ export function parseClaudeRecords(records) {
       const content = record.message?.content
       if (record.isMeta !== true && (typeof content === 'string' || Array.isArray(content))) {
         const text = typeof content === 'string' ? content : userTextOf(record.message)
-        // Slash-command plumbing records; the compact boundary row carries the visible outcome.
-        if (text.includes('<command-name>') || text.includes('<local-command-stdout>')) continue
+        if (isCommandPlumbing(text)) continue
         const imageCount = Array.isArray(content) ? content.filter(b => b.type === 'image').length : 0
-        // The CLI feeds completion notifications to the model as user text; the task panel owns that display.
-        if (taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)) {
+        if (isClaudePrompt(record)) {
           openTurn(time, record.uuid)
           put({ id: record.uuid, type: 'user', ts: time, text, ...(imageCount > 0 ? { imageCount } : {}) })
         }
@@ -179,8 +194,14 @@ export function parseClaudeRecords(records) {
       continue
     }
     if (record.type === 'system' && record.subtype === 'compact_boundary') {
-      markContent(time)
-      put({ id: record.uuid, type: 'turn', ts: time, phase: 'end', reason: 'compact' })
+      if (record.compactMetadata?.trigger === 'manual') {
+        closeTurn(lastContentTs)
+        lastContentTs = time
+        put({ id: record.uuid, type: 'turn', ts: time, phase: 'end', reason: 'compact', manual: true })
+      } else {
+        markContent(time)
+        put({ id: record.uuid, type: 'turn', ts: time, phase: 'end', reason: 'compact' })
+      }
       continue
     }
     if (record.type === 'system' && record.subtype === 'turn_duration') {

@@ -306,8 +306,10 @@ test('compact and goalSet route through the live-turn guard', async () => {
   try {
     const compact = await turns.compact(provider, 's1')
     assert.equal(turns.poll(compact.turnId, 0).status, 'done')
+    assert.equal(turns.poll(compact.turnId, 0).compaction, true)
     const goal = await turns.goalSet(provider, 's1', 'obj')
     assert.equal(turns.poll(goal.turnId, 0).status, 'done')
+    assert.equal(turns.poll(goal.turnId, 0).compaction, false)
     assert.deepEqual(calls, [['compact', 's1'], ['goal', 's1', 'obj']])
     await assert.rejects(() => turns.compact(fakeProvider(), 's1'), /does not support compaction/)
     await assert.rejects(() => turns.goalSet(fakeProvider(), 's1', 'x'), /does not support goals/)

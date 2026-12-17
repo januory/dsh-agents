@@ -83,6 +83,28 @@ test('the start doorway opens a type in the guide tab place', () => {
   assert.ok(!state.bySession.k.tabs.some(t => t.id === guideId))
 })
 
+test('a compaction tab keeps its boundary id and one boundary keeps one tab', () => {
+  let state = openSession(empty, 'k', 1000)
+  state = openKind(state, 'k', 'compaction', { id: 'b1' })
+  const first = state.bySession.k.activeTab
+  assert.deepEqual(state.bySession.k.tabs[0].data, { id: 'b1' })
+  state = openKind(state, 'k', 'compaction', { id: 'b2' })
+  assert.equal(state.bySession.k.tabs.length, 2)
+  assert.equal(state.bySession.k.tabs[1].data.id, 'b2')
+  state = openKind(state, 'k', 'compaction', { id: 'b1' })
+  assert.equal(state.bySession.k.activeTab, first)
+  assert.equal(state.bySession.k.tabs.length, 2)
+  const kept = sanitizeSession({ tabs: [{ id: 'a', kind: 'compaction', data: { id: 'b1', stray: 1 } }, { id: 'b', kind: 'compaction', data: { id: '' } }] })
+  assert.deepEqual(kept.tabs, [{ id: 'a', kind: 'compaction', data: { id: 'b1' } }, { id: 'b', kind: 'compaction' }])
+})
+
+test('openKind seeds a session no panel has visited yet', () => {
+  const state = openKind(empty, 'claude:fresh', 'compaction', { id: 'b1' }, 1000)
+  assert.equal(state.bySession['claude:fresh'].expanded, false)
+  assert.equal(state.bySession['claude:fresh'].width, 450)
+  assert.deepEqual(state.bySession['claude:fresh'].tabs.map(tab => tab.kind), ['compaction'])
+})
+
 test('fullscreen toggles between push and fullscreen', () => {
   let state = openSession(empty, 'k', 1000)
   state = toggleFullscreen(state, 'k')

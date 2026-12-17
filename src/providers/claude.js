@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines, versionOf } from './cli.js'
 import { headTail, readRange, tailRecords, tailText } from './files.js'
-import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords } from './claude-format.js'
+import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords, userTextOf } from './claude-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -36,10 +36,13 @@ function localReply(usage) {
   return usage.input_tokens === 0 && (usage.output_tokens ?? 0) === 0 && (usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0
 }
 
+// The wrapper opens the message; prose that merely quotes the tag (a compaction
+// summary, a user prompt) is not command output.
 function localCommandOf(frame) {
+  if (frame.isCompactSummary === true) return undefined
   const content = frame.message?.content
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
-  return text.includes('<local-command-stdout>') ? text : undefined
+  return text.trimStart().startsWith('<local-command-stdout>') ? text : undefined
 }
 
 // Goal polls run while a turn is live, so only goal_status lines are parsed;
@@ -617,13 +620,13 @@ export function createClaudeProvider(config) {
           const content = frame.message?.content
           // Command replays (/goal) arrive as string content; they still consume the written message.
           const hasText = typeof content === 'string' ? content.trim() !== '' : Array.isArray(content) && content.some(block => block.type === 'text' || block.type === 'image')
-          if (frame.isMeta !== true && hasText) turn.queued.shift()
+          if (frame.isMeta !== true && frame.isCompactSummary !== true && hasText) turn.queued.shift()
           if (Array.isArray(content)) for (const block of content) if (block.type === 'tool_result') onToolResult(entry, block, Date.now())
         }
         turn.live.onFrame(frame)
         // Local slash commands (/compact) settle through a stdout record; the CLI sends no result frame for them.
         if (frame.type === 'user' && !frame.parent_tool_use_id && localCommandOf(frame) !== undefined) {
-          turn.sink.emit({ id: randomUUID(), type: 'turn', ts: Date.now(), phase: 'end', reason: 'compact' })
+          turn.sink.emit({ id: randomUUID(), type: 'turn', ts: Date.now(), phase: 'end', reason: 'compact', manual: true })
           settleTurn(entry, { status: 'done', usage: { ...turn.usage } })
           return
         }
@@ -791,6 +794,20 @@ export function createClaudeProvider(config) {
       const summary = summarizeFile({ path, id }, live === undefined ? undefined : { live })
       const { records, hasEarlier } = tailRecords(path, MAX_TRANSCRIPT_BYTES)
       return { session: { ...summary, hasEarlier }, events: parseClaudeRecords(records), tasks: tasksOf(id), usage: claudeUsageOf(records, configuredWindow ?? modelCapacity.get(summary.model)) }
+    },
+
+    // The CLI writes attachments between the boundary and the summary it feeds
+    // back to the model, so the summary is a few records down, not the next one.
+    compactionSummary(id, boundaryId) {
+      const { records } = tailRecords(findPath(id), MAX_TRANSCRIPT_BYTES)
+      const at = records.findIndex(record => record.type === 'system' && record.subtype === 'compact_boundary' && record.uuid === boundaryId)
+      if (at === -1) return null
+      for (const record of records.slice(at + 1, at + 41)) {
+        if (record.type !== 'user' || record.isCompactSummary !== true) continue
+        const text = userTextOf(record.message)
+        return text.trim() === '' ? null : text
+      }
+      return null
     },
 
     tasks(id) {

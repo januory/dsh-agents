@@ -202,20 +202,46 @@ function lastEventTs(turn) {
   return last
 }
 
+function isSessionCompaction(event) {
+  return event.type === 'turn' && event.reason === 'compact' && event.manual === true
+}
+
+function sessionCompactionTurn(event) {
+  return {
+    id: `compaction:${event.id}`,
+    session: true,
+    startedAt: undefined,
+    closed: true,
+    status: 'completed',
+    events: [event],
+    explicit: false,
+    implicit: false,
+  }
+}
+
 function splitTurnsByUser(events, live) {
   const turns = []
   let current = { id: 'implicit:0', startedAt: undefined, closed: false, events: [], implicit: true }
   turns.push(current)
+  const close = () => {
+    if (current.events.length === 0) return
+    current.closed = true
+    current.status = 'completed'
+    current.endedAt = lastEventTs(current)
+  }
   for (const event of events) {
     if (event.type === 'user') {
-      if (current.events.length > 0) {
-        current.closed = true
-        current.status = 'completed'
-        current.endedAt = lastEventTs(current)
-      }
+      close()
       current = { id: `user:${event.id}`, startedAt: undefined, closed: false, events: [], explicit: true }
       turns.push(current)
       current.events.push(event)
+      continue
+    }
+    if (isSessionCompaction(event)) {
+      close()
+      turns.push(sessionCompactionTurn(event))
+      current = { id: `implicit:${turns.length}`, startedAt: undefined, closed: false, events: [], implicit: true }
+      turns.push(current)
       continue
     }
     current.events.push(event)
@@ -243,6 +269,12 @@ function collectTurns(events, live) {
     turn.endedAt = lastEventTs(turn) ?? turn.startTs
   }
   for (const event of events) {
+    if (isSessionCompaction(event)) {
+      closeImplicit(current)
+      turns.push(sessionCompactionTurn(event))
+      current = null
+      continue
+    }
     if (event.type === 'turn-start') {
       closeImplicit(current)
       current = {
@@ -298,6 +330,24 @@ function collectTurns(events, live) {
 }
 
 function buildTurn(raw, key, policy, deferred) {
+  if (raw.session === true) {
+    const event = raw.events[0]
+    return {
+      key,
+      id: raw.id,
+      session: true,
+      closed: true,
+      status: 'completed',
+      interleaved: false,
+      deferred: false,
+      openingCount: 0,
+      entries: [{ kind: 'compact', key: `compact:${event.id}`, event, foldable: false }],
+      hasContent: false,
+      alwaysOpen: true,
+      canCollapse: false,
+      foldable: false,
+    }
+  }
   const closed = raw.closed
   const status = closed ? normalizeStatus(raw.status) : 'open'
   const events = raw.events.filter(visibleEvent)
@@ -334,7 +384,9 @@ function buildTurn(raw, key, policy, deferred) {
         entries.push({ kind: 'error', key: `error:${event.id}`, event, foldable: false })
         continue
       default:
-        if ((event.type === 'approval' || event.type === 'question') && event.status === 'running') {
+        // dsh keeps a recorded question at the Turn level (its question-reply
+        // node sits at groupTree 'turn'), so an answer survives the fold.
+        if (event.type === 'question' || (event.type === 'approval' && event.status === 'running')) {
           evidence = true
           flush(true)
           entries.push({ kind: 'interaction', key: `interaction:${event.id}`, event, foldable: false })
