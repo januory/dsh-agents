@@ -1009,7 +1009,10 @@ if (!skipTurns) await step('background-task', async () => {
   await page.locator('[data-session-panel-toggle]').waitFor({ timeout: 5000 })
   await panel.locator('[data-task-row]').first().waitFor({ timeout: 15_000 })
   await shot('ui-06i-background-running')
-  await page.waitForFunction(k => /运行中|Running/.test(document.querySelector(`[data-row-key="${k}"] [class*="time"]`)?.textContent ?? ''), rowKey, { timeout: 10_000 })
+  await page.waitForFunction(k => {
+    const text = document.querySelector(`[data-row-key="${k}"] [class*="time"]`)?.textContent ?? ''
+    return /空闲|Idle/.test(text) && !/运行中|Running/.test(text)
+  }, rowKey, { timeout: 10_000 })
   await page.waitForFunction(() => document.querySelector('[data-tasks-panel] [data-task-row][data-activity-status="done"]') !== null, null, { timeout: 90_000 })
   await page.waitForFunction(() => /BG_DONE/.test(document.querySelector('[class*="dag-transcript"]')?.textContent ?? ''), null, { timeout: 15_000 })
   const replies = await page.locator('[class*="dag-assistantRow"]').filter({ hasText: 'STARTED' }).count()

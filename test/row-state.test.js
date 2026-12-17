@@ -38,3 +38,20 @@ test('a turn driven here outranks the row own live state', () => {
   assert.deepEqual(rowState(live, { sessionId: 'other', status: 'running' }, { s1: 'running' }, t), { state: 'ongoing', label: 'row.running', dot: true })
   assert.deepEqual(rowState(live, undefined, { s1: 'awaiting' }, t), { state: 'warning', label: 'row.awaiting', dot: true })
 })
+
+test('a session with an unread completion leads with the green dot', () => {
+  assert.deepEqual(rowState({ ...row('claude'), unread: true }, undefined, {}, t), { state: 'done', label: 'row.unread', dot: true })
+  assert.deepEqual(rowState({ ...row('codex'), owned: true, unread: true }, undefined, {}, t), { state: 'done', label: 'row.unread', dot: true })
+})
+
+test('a live turn outranks the unread completion dot', () => {
+  const unread = { ...row('claude'), unread: true }
+  assert.deepEqual(rowState(unread, { sessionId: 's1', status: 'running' }, {}, t), { state: 'ongoing', label: 'row.running', dot: true })
+  assert.deepEqual(rowState(unread, undefined, { s1: 'awaiting' }, t), { state: 'warning', label: 'row.awaiting', dot: true })
+})
+
+test('the unread completion dot hides while its session is the one on screen', () => {
+  const unread = { ...row('claude'), unread: true }
+  assert.deepEqual(rowState(unread, undefined, {}, t, true), { state: 'idle', dot: false })
+  assert.deepEqual(rowState({ ...row('claude'), owned: true, unread: true }, undefined, {}, t, true), { state: 'idle', label: 'row.idle', dot: true })
+})

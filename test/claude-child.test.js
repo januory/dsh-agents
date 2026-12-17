@@ -284,15 +284,14 @@ test('a slash command the CLI answers itself settles without a user replay', asy
   }
 })
 
-test('a background task keeps its session active after the turn ends', async () => {
+test('a background task outliving its turn does not keep the session marked as running', async () => {
   const s = setup()
   try {
-    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'BG' })
+    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'SLOW' })
     const { sessionId } = await waitStatus(s.turns, first.turnId, ['done'])
-    await waitTask(s.provider, sessionId, 'toolu_bg', 'running')
-    assert.ok(s.provider.activeBackground().some(turn => turn.sessionId === sessionId && turn.status === 'running'))
-    await waitTask(s.provider, sessionId, 'toolu_bg', 'completed', 5000, t => t.detail !== undefined)
-    assert.ok(!s.provider.activeBackground().some(turn => turn.sessionId === sessionId))
+    await waitTask(s.provider, sessionId, 'toolu_slow', 'running')
+    assert.ok(s.provider.tasks(sessionId).some(task => task.id === 'toolu_slow' && task.status === 'running'))
+    assert.deepEqual(s.turns.activeByProvider('claude').filter(turn => turn.sessionId === sessionId), [])
   } finally {
     s.cleanup()
   }

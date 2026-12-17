@@ -466,14 +466,6 @@ export function createCodexProvider(config) {
       return tasks
     },
 
-    activeBackground() {
-      const out = []
-      for (const [sessionId, tasks] of threadTasks) {
-        if (tasks.some(task => task.status === 'running')) out.push({ sessionId, status: 'running' })
-      }
-      return out
-    },
-
     async startTurn(request, sink) {
       const rpc = await ensure()
       if (!existsSync(request.cwd)) throw new Error(`codex: working directory does not exist: ${request.cwd}`)

@@ -7,7 +7,7 @@ import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
-import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, writeState } from './store.js'
+import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
 import { expandHome } from './providers/cli.js'
@@ -62,9 +62,17 @@ const CONFIG_KEYS = ['model', 'model_provider', 'approval_policy', 'sandbox_mode
 export function apply(ctx, config) {
   const registry = new AgentCliRegistry()
   ctx.provide(REGISTRY_KEY, registry)
+  // A turn this plugin drove that finished cleanly leaves its session unread, so
+  // the sidebar can lead it with the completion dot until the user opens it.
+  const markUnread = ({ providerId, sessionId, status }) => {
+    if (status !== 'done' || typeof sessionId !== 'string' || sessionId === '') return
+    const state = readState()
+    if (setSessionUnread(state, providerId, sessionId, true)) writeState(state)
+  }
   const turns = new TurnManager({
     retentionMs: config.turnRetentionMs,
     logger: ctx.logger,
+    onSettled: markUnread,
   })
   ctx.effect(() => () => turns.dispose(), 'agent-cli: running turns')
 
@@ -147,12 +155,8 @@ export function apply(ctx, config) {
     },
     activeTurns(providerId) {
       try {
-        const provider = registry.get(providerId)
-        const live = turns.activeByProvider(providerId)
-        const seen = new Set(live.map(turn => turn.sessionId))
-        // A background shell outlives its turn; keep its session marked running.
-        const background = (provider.activeBackground?.() ?? []).filter(turn => !seen.has(turn.sessionId))
-        return { ok: true, turns: [...live, ...background] }
+        registry.get(providerId)
+        return { ok: true, turns: turns.activeByProvider(providerId) }
       } catch (error) {
         return failure(error)
       }
@@ -415,6 +419,17 @@ export function apply(ctx, config) {
         else delete entry.hidden
         state.sessions[key] = entry
         writeState(state)
+        return { ok: true }
+      } catch (error) {
+        return failure(error)
+      }
+    },
+    markSessionRead(providerId, sessionId) {
+      try {
+        registry.get(providerId)
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: reading a session needs a session')
+        const state = readState()
+        if (setSessionUnread(state, providerId, sessionId, false)) writeState(state)
         return { ok: true }
       } catch (error) {
         return failure(error)

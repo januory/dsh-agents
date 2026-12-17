@@ -57,6 +57,7 @@ export const INVOCATIONS = [
   invocation('answerQuestion', [jsonParameter('turnId'), jsonParameter('requestId'), jsonParameter('answers')]),
   invocation('renameSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('title')]),
   invocation('hideSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('hidden')]),
+  invocation('markSessionRead', [jsonParameter('provider'), jsonParameter('sessionId')]),
   invocation('addWorkspace', [jsonParameter('provider'), jsonParameter('path')]),
   invocation('removeWorkspace', [jsonParameter('provider'), jsonParameter('path')]),
   invocation('reorderWorkspaces', [jsonParameter('provider'), jsonParameter('paths')]),

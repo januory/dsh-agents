@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TurnManager } from '../src/turns.js'
 import { AgentCliRegistry } from '../src/registry.js'
-import { applyOverlay, providerSettings, readState, writeState } from '../src/store.js'
+import { applyOverlay, providerSettings, readState, setSessionUnread, writeState } from '../src/store.js'
 import { headTail, tailRecords } from '../src/providers/files.js'
 
 function fakeProvider(overrides = {}) {
@@ -139,6 +139,31 @@ test('turn manager steers a live turn and rejects a dead or steerless one', asyn
   turns.dispose()
 })
 
+test('turn manager reports each settled turn once for the unread reminder', async () => {
+  const settled = []
+  const turns = new TurnManager({ retentionMs: 60_000, onSettled: event => settled.push(event) })
+  try {
+    let sink
+    const provider = fakeProvider({
+      async startTurn(request, s) {
+        sink = s
+        s.setSession('s1')
+        return { cancel: () => s.finish({ status: 'cancelled' }), answer: () => {}, dispose: () => {} }
+      },
+    })
+    await turns.start(provider, { cwd: '/p', text: 'hi' })
+    sink.finish({ status: 'done' })
+    const second = await turns.start(provider, { cwd: '/p', text: 'again' })
+    turns.cancel(second.turnId)
+    assert.deepEqual(settled, [
+      { providerId: 'fake', sessionId: 's1', status: 'done' },
+      { providerId: 'fake', sessionId: 's1', status: 'cancelled' },
+    ])
+  } finally {
+    turns.dispose()
+  }
+})
+
 test('question events gate the turn and record answers', async () => {
   const turns = new TurnManager({ retentionMs: 60_000 })
   let received
@@ -206,7 +231,7 @@ test('store overlays titles and hidden flags without touching native data', () =
   try {
     assert.deepEqual(readState(path), { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} })
     const state = readState(path)
-    state.sessions['claude:s1'] = { title: 'mine', hidden: true }
+    state.sessions['claude:s1'] = { title: 'mine', hidden: true, unread: true }
     state.settings.providers.claude = { permissionMode: 'plan', model: 'opus' }
     writeState(state, path)
     const loaded = readState(path)
@@ -214,12 +239,25 @@ test('store overlays titles and hidden flags without touching native data', () =
     assert.equal(summary.title, 'mine')
     assert.equal(summary.hidden, true)
     assert.equal(summary.renamed, true)
+    assert.equal(summary.unread, true)
     assert.deepEqual(providerSettings(loaded, 'claude'), { permissionMode: 'plan', model: 'opus' })
     assert.deepEqual(providerSettings(loaded, 'codex'), { permissionMode: '', model: '' })
-    assert.equal(applyOverlay({ provider: 'claude', id: 's2', title: 'native' }, loaded).title, 'native')
+    const other = applyOverlay({ provider: 'claude', id: 's2', title: 'native' }, loaded)
+    assert.equal(other.title, 'native')
+    assert.equal(other.unread, false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('setSessionUnread toggles the completion flag and reports whether it changed', () => {
+  const state = readState(join(tmpdir(), 'dsh-agents-absent', 'state.json'))
+  assert.equal(setSessionUnread(state, 'claude', 's1', true), true)
+  assert.equal(state.sessions['claude:s1'].unread, true)
+  assert.equal(setSessionUnread(state, 'claude', 's1', true), false)
+  assert.equal(setSessionUnread(state, 'claude', 's1', false), true)
+  assert.equal(state.sessions['claude:s1'].unread, undefined)
+  assert.equal(setSessionUnread(state, 'claude', 's1', false), false)
 })
 
 test('jsonl readers bound large files and skip torn lines', () => {

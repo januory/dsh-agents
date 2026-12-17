@@ -57,14 +57,32 @@ export function overlayKey(provider, sessionId) {
 }
 
 /**
- * Plugin-owned title/hidden overlay. The CLI's own files are never edited.
+ * Plugin-owned title/hidden/unread overlay. The CLI's own files are never edited.
  * @param {import('./registry.js').SessionSummary} summary
  * @param {object} state
  */
 export function applyOverlay(summary, state) {
   const overlay = record(state.sessions[overlayKey(summary.provider, summary.id)])
   const title = typeof overlay.title === 'string' && overlay.title !== '' ? overlay.title : summary.title
-  return { ...summary, title, hidden: overlay.hidden === true, renamed: typeof overlay.title === 'string' && overlay.title !== '' }
+  return { ...summary, title, hidden: overlay.hidden === true, renamed: typeof overlay.title === 'string' && overlay.title !== '', unread: overlay.unread === true }
+}
+
+/**
+ * Set or clear a session's unread-completion flag; returns whether it changed so
+ * the caller can skip a redundant state write.
+ */
+export function setSessionUnread(state, provider, sessionId, unread) {
+  const key = overlayKey(provider, sessionId)
+  const entry = { ...(state.sessions[key] ?? {}) }
+  if (unread === true) {
+    if (entry.unread === true) return false
+    entry.unread = true
+  } else {
+    if (entry.unread !== true) return false
+    delete entry.unread
+  }
+  state.sessions[key] = entry
+  return true
 }
 
 /**

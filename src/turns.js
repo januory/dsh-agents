@@ -10,10 +10,12 @@ const LIVE_STATES = new Set(['starting', 'running', 'awaiting'])
 export class TurnManager {
   #turns = new Map()
   #timer
+  #onSettled
 
-  constructor({ retentionMs, logger }) {
+  constructor({ retentionMs, logger, onSettled }) {
     this.retentionMs = retentionMs
     this.logger = logger
+    this.#onSettled = onSettled
     this.#timer = setInterval(() => this.#reap(), Math.min(retentionMs, 10_000))
     this.#timer.unref?.()
   }
@@ -117,6 +119,7 @@ export class TurnManager {
         turn.usage = result.usage
         turn.finishedAt = Date.now()
         finishTurn()
+        this.#notifySettled(turn)
       },
     }
     try {
@@ -162,6 +165,7 @@ export class TurnManager {
         endedAt: turn.finishedAt,
         status: 'interrupted',
       })
+      this.#notifySettled(turn)
     }
     return { ok: true }
   }
@@ -239,6 +243,13 @@ export class TurnManager {
     const turn = this.#turns.get(turnId)
     if (turn === undefined) throw new Error('agent-cli: turn no longer exists')
     return turn
+  }
+
+  #notifySettled(turn) {
+    // A cancel can settle through both the provider handle and the manager; report once.
+    if (turn.notified === true) return
+    turn.notified = true
+    this.#onSettled?.({ providerId: turn.providerId, sessionId: turn.sessionId, status: turn.status })
   }
 
   #reap() {

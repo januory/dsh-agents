@@ -77,7 +77,6 @@
  * @property {(sessionId: string) => Promise<{ goal: object | null }>} [getGoal]
  * @property {(sessionId: string) => Promise<{ cleared: boolean }>} [clearGoal]
  * @property {(sessionId: string) => object[] | Promise<object[]>} [tasks]
- * @property {() => { sessionId: string, status: string }[]} [activeBackground]
  * @property {() => string[]} [heldSessions] - session ids whose CLI process this plugin started and still holds
  * @property {(sessionId: string) => { closed: boolean } | Promise<{ closed: boolean }>} [closeSession]
  * @property {(sessionId: string, cwd: string) => Promise<{ servers: McpServer[] }>} [mcpStatus]

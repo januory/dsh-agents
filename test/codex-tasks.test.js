@@ -94,18 +94,19 @@ test('codex provider surfaces running subagents and shells, then settles them', 
   try {
     const { turnId } = await turns.start(provider, { cwd: dir, text: 'TASKS' })
     let sessionId
+    let running = []
     const until = Date.now() + 5000
     while (Date.now() < until) {
-      const poll = turns.poll(turnId, 0)
-      sessionId = poll.sessionId
-      if (sessionId !== undefined && provider.activeBackground().some(turn => turn.sessionId === sessionId)) break
+      sessionId = turns.poll(turnId, 0).sessionId
+      if (sessionId !== undefined) {
+        running = await provider.tasks(sessionId)
+        if (running.some(task => task.kind === 'agent' && task.status === 'running') && running.some(task => task.kind === 'bash' && task.status === 'running')) break
+      }
       await sleep(20)
     }
     assert.ok(sessionId !== undefined, 'turn never reported a session')
-    const running = await provider.tasks(sessionId)
     assert.ok(running.some(task => task.kind === 'agent' && task.status === 'running'))
     assert.ok(running.some(task => task.kind === 'bash' && task.status === 'running'))
-    assert.ok(provider.activeBackground().some(turn => turn.sessionId === sessionId))
     const settledUntil = Date.now() + 5000
     while (Date.now() < settledUntil) {
       const tasks = await provider.tasks(sessionId)
@@ -114,7 +115,6 @@ test('codex provider surfaces running subagents and shells, then settles them', 
     }
     const settled = await provider.tasks(sessionId)
     assert.ok(settled.every(task => task.status !== 'running'))
-    assert.ok(!provider.activeBackground().some(turn => turn.sessionId === sessionId))
   } finally {
     turns.dispose()
     provider.dispose()

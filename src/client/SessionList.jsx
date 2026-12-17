@@ -127,7 +127,7 @@ function useWorkspaceDrag(groups, onReorder) {
 
 function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuOpen }) {
   const title = row.title || t('row.untitled')
-  const status = rowState(row, turn, active, t)
+  const status = rowState(row, turn, active, t, selected)
   const titleRef = useRef(null)
   const body = (
     <div

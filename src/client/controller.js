@@ -309,6 +309,7 @@ export class AgentCliController {
       return
     }
     const key = transcriptKey(provider, sessionId)
+    void this.markRead(provider, sessionId)
     this.#stopPolling()
     this.#stopTail()
     this.transcript.set({
@@ -593,6 +594,17 @@ export class AgentCliController {
     return answer
   }
 
+  // Opening a session acknowledges its completion dot. The local row flips at once
+  // so the dot never flashes while the host record catches up.
+  async markRead(provider, sessionId) {
+    if (provider === 'dsh' || typeof sessionId !== 'string' || sessionId === '') return { ok: true }
+    this.sessions.update(d => {
+      const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
+      if (row !== undefined) row.unread = false
+    })
+    return this.call('markSessionRead', provider, sessionId)
+  }
+
   #adoptSession(provider, sessionId, cwd) {
     const blank = this.transcript.getSnapshot().session?.id === undefined
     const pending = this.view.getSnapshot().launch[provider]?.['']
@@ -683,7 +695,13 @@ export class AgentCliController {
       return
     }
     this.turnId = undefined
-    void this.refreshSessions(current.provider ?? this.view.getSnapshot().source)
+    const settledProvider = current.provider ?? this.view.getSnapshot().source
+    const settledSession = this.transcript.getSnapshot().session?.id
+    // The turn this browser drove just ended; acknowledge it here so the dot only
+    // stays for sessions the user has walked away from.
+    if (settledSession !== undefined) void this.markRead(settledProvider, settledSession)
+    void this.refreshSessions(settledProvider)
+    void this.refreshActive(settledProvider)
     void this.refreshTasks()
     void this.#refreshUsage()
   }
