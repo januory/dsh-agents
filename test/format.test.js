@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ClaudeLive, mergeTasks, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
+import { ClaudeLive, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
 import { codexItemStamp, codexItemToEvent, codexThreadSummary, codexTurnToEvents, orderCodexItems } from '../src/providers/codex-format.js'
 import { buildTranscript } from '../src/client/transcript-groups.js'
 import { presentationPolicyFor } from '../src/client/transcript-policy.js'
@@ -47,6 +47,18 @@ test('claude keeps the compact boundary and drops the summary it writes for the 
     { type: 'user', uuid: 'u1', timestamp: iso(1300), message: { content: [{ type: 'text', text: 'after' }] } },
   ])
   assert.deepEqual(content(events).map(e => [e.type, e.id, e.text]), [['assistant', 'a1', 'before'], ['turn', 'b1', undefined], ['user', 'u1', 'after']])
+})
+
+test('claude occupancy drops to the compaction boundary until the next reply', () => {
+  const usage = { input_tokens: 1, cache_read_input_tokens: 412564, cache_creation_input_tokens: 910, output_tokens: 12285 }
+  const boundary = { type: 'system', subtype: 'compact_boundary', uuid: 'b1', timestamp: iso(1100), compactMetadata: { trigger: 'manual', preTokens: 425906, postTokens: 21402 } }
+  const before = { type: 'assistant', uuid: 'a1', timestamp: iso(1000), message: { content: [{ type: 'text', text: 'before' }], usage } }
+  assert.equal(claudeUsageOf([before], 1_000_000).contextTokens, 425_760)
+  assert.equal(claudeUsageOf([before, boundary], 1_000_000).contextTokens, 21_402)
+  const resumed = { type: 'assistant', uuid: 'a2', timestamp: iso(1200), message: { content: [{ type: 'text', text: 'after' }], usage: { ...usage, cache_read_input_tokens: 8968, cache_creation_input_tokens: 17_333, output_tokens: 1500 } } }
+  assert.equal(claudeUsageOf([before, boundary, resumed], 1_000_000).contextTokens, 27_802)
+  const bare = { ...boundary, compactMetadata: { trigger: 'manual', preTokens: 425_906 } }
+  assert.equal(claudeUsageOf([before, bare], 1_000_000).contextTokens, 425_760)
 })
 
 test('claude images echo on the live user event and count in history', () => {

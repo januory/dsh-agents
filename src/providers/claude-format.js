@@ -378,7 +378,8 @@ export function claudeContextTokens(usage) {
 
 /**
  * Session token totals and context occupancy from the transcript's own usage
- * blocks; the last assistant usage is what still sits in the model's context.
+ * blocks; the last assistant usage is what still sits in the model's context,
+ * unless a compaction boundary comes after it.
  * @param {object[]} records
  * @param {number|undefined} capacity
  * @returns {{inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, contextTokens: number, capacity: number|null, turns: number, steps: number}}
@@ -396,6 +397,13 @@ export function claudeUsageOf(records, capacity) {
     if (record.type === 'user' && record.isMeta !== true) {
       const content = record.message?.content
       if (typeof content === 'string' || (Array.isArray(content) && content.some(block => block.type === 'text'))) turns += 1
+    }
+    if (record.type === 'system' && record.subtype === 'compact_boundary') {
+      // A manual /compact writes no assistant record until the next message, so
+      // without this the occupancy stays at the pre-compaction figure.
+      const postTokens = record.compactMetadata?.postTokens
+      if (typeof postTokens === 'number') contextTokens = postTokens
+      continue
     }
     if (record.type !== 'assistant') continue
     steps += 1
