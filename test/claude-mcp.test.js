@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClaudeProvider } from '../src/providers/claude.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 chmodSync(fixture, 0o755)
@@ -35,11 +36,12 @@ function setup() {
       ? lines().filter(l => l.startsWith('spawn')).filter(l => !alive(Number(l.split(' ')[1]))).length
       : lines().filter(l => l.startsWith('exit')).length,
     mcpSets: () => { try { return readFileSync(mcpLog, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) } catch { return [] } },
-    cleanup() {
+    async cleanup() {
       provider.dispose()
       if (saved.config === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved.config
       if (saved.log === undefined) delete process.env.FAKE_SPAWN_LOG; else process.env.FAKE_SPAWN_LOG = saved.log
       if (saved.mcp === undefined) delete process.env.FAKE_MCP_LOG; else process.env.FAKE_MCP_LOG = saved.mcp
+      await waitForChildrenExit(log)
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     },
   }
@@ -70,7 +72,7 @@ test('mcpStatus normalizes servers and tool annotations, then reaps the query ch
     assert.equal(s.spawns(), 1)
     await waitExits(s, 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -81,7 +83,7 @@ test('mcpReconnect and mcpToggle settle from a successful control_response', asy
     assert.deepEqual(await s.provider.mcpToggle('mcp-session', s.cwd, 'alpha', false), {})
     await waitExits(s, 2)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -99,7 +101,7 @@ test('mcpAdd sends the current scope set plus the new server and persists it', a
     assert.ok(servers.some(server => server.name === 'gamma'))
     await waitExits(s, 3)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -115,6 +117,6 @@ test('mcpRemove drops the name from the scope set without touching the rest', as
     assert.ok(!servers.some(server => server.name === 'beta'))
     await waitExits(s, 3)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })

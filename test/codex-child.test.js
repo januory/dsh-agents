@@ -6,6 +6,7 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCodexProvider } from '../src/providers/codex.js'
 import { TurnManager } from '../src/turns.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
 const windows = process.platform === 'win32'
@@ -36,11 +37,12 @@ function setup() {
     exits: () => windows
       ? lines().filter(l => l.startsWith('spawn') && l.endsWith(' app-server')).filter(l => !alive(Number(l.split(' ')[1]))).length
       : lines().filter(l => l.startsWith('exit')).length,
-    cleanup() {
+    async cleanup() {
       turns.dispose()
       provider.dispose()
       process.env.PATH = saved.path
       if (saved.log === undefined) delete process.env.FAKE_CODEX_LOG; else process.env.FAKE_CODEX_LOG = saved.log
+      await waitForChildrenExit(log)
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     },
   }
@@ -94,7 +96,7 @@ test('codex resolves by name, detects, and serves turns through one app-server',
     while (s.exits() === 0 && Date.now() < until) await sleep(20)
     assert.equal(s.exits(), 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -150,7 +152,7 @@ test('codex permission modes reach both thread start and each turn', async () =>
     assert.equal(lastTurn.params.approvalPolicy, 'on-request')
     assert.equal(lastTurn.params.sandboxPolicy, undefined)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 

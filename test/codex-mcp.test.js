@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCodexProvider } from '../src/providers/codex.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
 chmodSync(fixture, 0o755)
@@ -22,9 +23,10 @@ function setup() {
   return {
     dir, provider,
     requests: () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line)),
-    cleanup() {
+    async cleanup() {
       provider.dispose()
       if (saved === undefined) delete process.env.FAKE_CODEX_LOG; else process.env.FAKE_CODEX_LOG = saved
+      await waitForChildrenExit(log)
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     },
   }
@@ -42,7 +44,7 @@ test('mcpStatus maps connection state and read-only hints into the shared shape'
     assert.equal(list.params.detail, 'full')
     assert.equal(list.params.threadId, 'th1')
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -58,6 +60,6 @@ test('codex MCP management is read-only and reports unsupported', async () => {
       assert.throws(run, error => error.code === 'unsupported')
     }
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })

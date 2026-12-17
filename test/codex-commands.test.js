@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCodexProvider } from '../src/providers/codex.js'
 import { TurnManager } from '../src/turns.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
 chmodSync(fixture, 0o755)
@@ -26,10 +27,11 @@ function setup() {
   return {
     dir, provider, turns,
     requests: () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line)),
-    cleanup() {
+    async cleanup() {
       turns.dispose()
       provider.dispose()
       if (saved === undefined) delete process.env.FAKE_CODEX_LOG; else process.env.FAKE_CODEX_LOG = saved
+      await waitForChildrenExit(log)
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     },
   }
@@ -59,7 +61,7 @@ test('compact resumes without overrides and renders the compaction item', async 
     assert.deepEqual(Object.keys(requests[resume].params).sort(), ['excludeTurns', 'threadId'])
     assert.ok(requests.some(r => r.method === 'thread/unsubscribe'))
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -73,7 +75,7 @@ test('review runs through review/start as a turn', async () => {
     assert.deepEqual(start.params.target, { type: 'uncommittedChanges' })
     assert.equal(start.params.threadId, 'th1')
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -97,7 +99,7 @@ test('thread commands, catalogs and account calls reach the app server', async (
     const methods = s.requests().map(r => r.method)
     for (const method of ['thread/fork', 'thread/archive', 'thread/unarchive', 'thread/delete', 'skills/list', 'app/list', 'plugin/list', 'config/read', 'account/usage/read', 'account/logout']) assert.ok(methods.includes(method), method)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -109,7 +111,7 @@ test('turns carry the requested working directory', async () => {
     const start = s.requests().find(r => r.method === 'turn/start')
     assert.equal(start.params.cwd, s.dir)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -128,6 +130,6 @@ test('goal set runs as a turn with user origin; get and clear are direct reads',
     const clear = s.requests().find(r => r.method === 'thread/goal/clear')
     assert.equal(clear.params.origin, 'user')
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })

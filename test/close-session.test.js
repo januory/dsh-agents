@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { TurnManager } from '../src/turns.js'
 import { createClaudeProvider } from '../src/providers/claude.js'
 import { createCodexProvider } from '../src/providers/codex.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const claudeFixture = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 const codexFixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
@@ -49,7 +50,7 @@ function claudeSetup() {
       : lines().filter(line => line.startsWith('exit')).length,
     async cleanup() {
       provider.dispose()
-      await sleep(100)
+      await waitForChildrenExit(log)
       if (saved.config === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved.config
       if (saved.log === undefined) delete process.env.FAKE_SPAWN_LOG; else process.env.FAKE_SPAWN_LOG = saved.log
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
@@ -113,7 +114,7 @@ test('closing a codex session interrupts its turn and frees the shared process',
   } finally {
     turns.dispose()
     provider.dispose()
-    await sleep(100)
+    await waitForChildrenExit(log)
     if (saved === undefined) delete process.env.FAKE_CODEX_LOG; else process.env.FAKE_CODEX_LOG = saved
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }

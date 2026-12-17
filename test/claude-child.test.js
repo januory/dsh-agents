@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClaudeProvider } from '../src/providers/claude.js'
 import { TurnManager } from '../src/turns.js'
+import { waitForChildrenExit } from './process-exit.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 chmodSync(fixture, 0o755)
@@ -38,12 +39,13 @@ function setup() {
     exits: () => windows
       ? lines().filter(l => l.startsWith('spawn')).filter(l => !alive(Number(l.split(' ')[1]))).length
       : lines().filter(l => l.startsWith('exit')).length,
-    cleanup() {
+    async cleanup() {
       turns.dispose()
       provider.dispose()
       if (saved.config === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved.config
       if (saved.log === undefined) delete process.env.FAKE_SPAWN_LOG; else process.env.FAKE_SPAWN_LOG = saved.log
       if (saved.window === undefined) delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS; else process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = saved.window
+      await waitForChildrenExit(log)
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     },
   }
@@ -122,7 +124,7 @@ test('one child serves successive turns; a background task outlives the turn and
     s.provider.dispose()
     await waitExits(s, 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -145,7 +147,7 @@ test('subagent progress and completion reach the task view with counters', async
     assert.ok(task.finishedAt > 1e11)
     assert.ok(task.finishedAt >= task.startedAt)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -172,7 +174,7 @@ test('changed launch options restart the child; approvals and interrupt still wo
     assert.equal(s.spawns(), 2)
     await waitExits(s, 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -189,7 +191,7 @@ test('approval on a reused child is delivered to the same process', async () => 
     assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'APPROVED'))
     assert.equal(s.spawns(), 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -210,7 +212,7 @@ test('interrupt spares background tasks; stop_task kills one', async () => {
     assert.match(killed.detail, /killed/)
     assert.equal(s.exits(), 0)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -229,7 +231,7 @@ test('a local slash command settles from its stdout record without a result fram
     await waitStatus(s.turns, after.turnId, ['done'])
     assert.equal(s.spawns(), 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -247,7 +249,7 @@ test('an auto-compaction summary that quotes a command tag does not settle the l
     assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'AFTER_COMPACT'))
     assert.ok(!done.events.some(e => e.type === 'turn' && e.reason === 'compact'))
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -262,7 +264,7 @@ test('a string-content command replay consumes the queued message so the result 
     const disk = await s.provider.readTranscript(sessionId)
     assert.ok(!disk.events.some(e => e.type === 'user' && String(e.text).includes('<command-name>')))
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -282,7 +284,7 @@ test('a rename local command settles from its marked result without a user repla
     await waitStatus(s.turns, after.turnId, ['done'])
     assert.equal(s.spawns(), 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -298,7 +300,7 @@ test('a slash command the CLI answers itself settles without a user replay', asy
     await waitStatus(s.turns, after.turnId, ['done'])
     assert.equal(s.spawns(), 1)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -311,7 +313,7 @@ test('a background task outliving its turn does not keep the session marked as r
     assert.ok(s.provider.tasks(sessionId).some(task => task.id === 'toolu_slow' && task.status === 'running'))
     assert.deepEqual(s.turns.activeByProvider('claude').filter(turn => turn.sessionId === sessionId), [])
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
 
@@ -326,6 +328,6 @@ test('a killed shell settles from its output exit marker without a notification'
     assert.equal(settled.status, 'killed')
     assert.ok(settled.finishedAt >= running.startedAt)
   } finally {
-    s.cleanup()
+    await s.cleanup()
   }
 })
