@@ -75,7 +75,7 @@ export function apply(ctx) {
     addWorkspace: (provider, path) => controller.addWorkspace(provider, path),
     removeWorkspace: (provider, path) => controller.removeWorkspace(provider, path),
     reorderWorkspaces: (provider, paths) => controller.reorderWorkspaces(provider, paths),
-    showEarlier: () => controller.showEarlier(),
+    loadEarlier: () => controller.loadEarlier(),
     send: (provider, request) => controller.send(provider, request),
     cancel: () => controller.cancel(),
     answer: (requestId, decision) => controller.answer(requestId, decision),

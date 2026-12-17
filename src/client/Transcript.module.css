@@ -296,16 +296,37 @@
   text-overflow: clip;
 }
 
-.earlier {
-  align-self: center;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
+.older {
+  overflow-anchor: none;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.older button {
+  display: grid;
+  line-height: 18px;
+  white-space: nowrap;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
   padding: 4px 12px;
   font-size: 12px;
-  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover-solid);
   cursor: pointer;
+}
+
+.older button > span {
+  grid-area: 1 / 1;
+}
+
+.historyHidden {
+  visibility: hidden;
+}
+
+.older button:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .userRow {
@@ -818,17 +839,13 @@
 }
 
 @media (hover: hover) {
-  .earlier:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-
   .danger.danger:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover-danger);
     color: var(--dsw-alias-state-error-primary);
   }
 }
 
-.earlier:focus-visible {
+.older button:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }

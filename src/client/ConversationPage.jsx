@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { IconChevronDownOutlineRegular, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon } from './SourceIcon.jsx'
@@ -28,7 +28,7 @@ function useStickToBottom(dep) {
     const el = ref.current
     if (el !== null && stick.current) el.scrollTop = el.scrollHeight
   }, [dep])
-  return ref
+  return [ref, stick]
 }
 
 /**
@@ -36,7 +36,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, showEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -56,10 +56,30 @@ export function ConversationPage(props) {
   const busy = transcript.sending || (transcript.turn !== null && isLive(transcript.turn.status))
   const workspaces = useMemo(() => workspaceOptions(bucket), [bucket?.list, bucket?.workspaces])
   const last = transcript.events[transcript.events.length - 1]
-  const scrollRef = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
+  const [scrollRef, stickRef] = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
   const [newCwd, setNewCwd] = useState('')
   const [atTail, setAtTail] = useState(true)
+  const earlierAnchor = useRef(null)
+  const earlierActive = useRef(false)
+  const requestEarlier = () => {
+    if (earlierActive.current) return
+    const el = scrollRef.current
+    if (el === null || !transcript.hasEarlier || transcript.cursor === null) return
+    earlierActive.current = true
+    stickRef.current = false
+    earlierAnchor.current = { top: el.scrollTop, height: el.scrollHeight }
+    void Promise.resolve(loadEarlier()).finally(() => { earlierActive.current = false })
+  }
+  useLayoutEffect(() => {
+    const anchor = earlierAnchor.current
+    if (anchor === null || transcript.olderLoading) return
+    earlierAnchor.current = null
+    const el = scrollRef.current
+    if (el === null) return
+    const delta = el.scrollHeight - anchor.height
+    if (delta !== 0) el.scrollTop = anchor.top + delta
+  }, [transcript.events, transcript.olderLoading])
   useEffect(() => {
     if (!isNew) setNewCwd('')
   }, [isNew, source, session?.id])
@@ -289,7 +309,9 @@ export function ConversationPage(props) {
             ref={scrollRef}
             onScroll={e => {
               const el = e.currentTarget
-              setAtTail(el.scrollHeight - el.scrollTop - el.clientHeight < (seatRef.current?.offsetHeight ?? 0) + 48)
+              const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < (seatRef.current?.offsetHeight ?? 0) + 48
+              setAtTail(nearBottom)
+              if (!nearBottom && transcript.hasEarlier && !transcript.olderLoading && transcript.olderError === null && el.scrollTop <= el.clientHeight * 2) requestEarlier()
             }}
           >
             {blank ? (
@@ -303,16 +325,13 @@ export function ConversationPage(props) {
                 <div className={css.view}>
                   {transcript.loading ? <div className={css.center}>{t('page.loading')}</div>
                     : transcript.error !== null && transcript.events.length === 0 ? <div className={cx(css.center, css.error)}>{t('page.error', { error: transcript.error })}</div>
-                      : transcript.events.length === 0 ? (
+                      : transcript.events.length === 0 && !transcript.hasEarlier ? (
                         <div className={css.hero}>
                           <SourceIcon source={source} size={28} />
                           <div className={css.heroTitle}>{t('row.untitled')}</div>
                         </div>
                       ) : (
-                        <>
-                          {session?.hasEarlier && <div className={css.truncated}>{t('page.truncated')}</div>}
-                          <Transcript key={transcript.key} events={transcript.events} limit={transcript.historyLimit} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onOpenCompaction={openCompaction} onEarlier={showEarlier} />
-                        </>
+                        <Transcript key={transcript.key} events={transcript.events} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onOpenCompaction={openCompaction} older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, error: transcript.olderError }} onLoadOlder={requestEarlier} />
                       )}
                   {transcript.turn !== null && transcript.turn.status !== 'done' && (
                     <div className={css.statusRow}><TurnStatus turn={transcript.turn} name={name} source={source} t={t} /></div>

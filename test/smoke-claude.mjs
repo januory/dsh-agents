@@ -14,7 +14,7 @@ if (sessions[0]) {
   const t = await provider.readTranscript(sessions[0].id)
   const counts = {}
   for (const e of t.events) counts[e.type] = (counts[e.type] ?? 0) + 1
-  console.log('transcript', sessions[0].id, 'events', t.events.length, counts, 'hasEarlier', t.session.hasEarlier)
+  console.log('transcript', sessions[0].id, 'events', t.events.length, counts, 'hasEarlier', t.hasEarlier)
 }
 
 async function runTurn(turns, request, steerText) {

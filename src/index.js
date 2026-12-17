@@ -171,9 +171,13 @@ export function apply(ctx, config) {
         return failure(error)
       }
     },
-    async transcript(providerId, sessionId) {
+    async transcript(providerId, sessionId, page) {
       try {
         const provider = registry.get(providerId)
+        if (page !== undefined && page !== null) {
+          const result = await provider.readTranscript(sessionId, page)
+          return { ok: true, events: result.events, cursor: result.cursor ?? null, hasEarlier: result.hasEarlier === true }
+        }
         const result = await provider.readTranscript(sessionId)
         const state = readState()
         return {
@@ -186,6 +190,8 @@ export function apply(ctx, config) {
           // never chose must keep following the provider default.
           options: sessionOptions(state, provider.id, sessionId),
           activeTurns: turns.activeFor(providerId, sessionId),
+          cursor: result.cursor ?? null,
+          hasEarlier: result.hasEarlier === true,
         }
       } catch (error) {
         return failure(error)
@@ -323,7 +329,17 @@ export function apply(ctx, config) {
           return { ok: true, path }
         }
         if (op === 'export') {
-          const { session, events } = await provider.readTranscript(sessionId)
+          let page = await provider.readTranscript(sessionId)
+          const { session } = page
+          let events = page.events
+          const seen = new Set()
+          while (page.hasEarlier === true && page.cursor != null) {
+            const key = `${page.cursor.offset}:${page.cursor.aligned}`
+            if (seen.has(key)) break
+            seen.add(key)
+            page = await provider.readTranscript(sessionId, { before: page.cursor })
+            events = [...page.events, ...events]
+          }
           const path = join(cwd, `${providerId}-export-${stamp()}.md`)
           writeFileSync(path, markdownOf(providerId, session, events))
           return { ok: true, path }

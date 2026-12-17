@@ -84,9 +84,10 @@ export function isClaudePrompt(record) {
  * assistant record carries one content block; tool results arrive as user
  * records and merge into the tool item by tool_use id.
  * @param {object[]} records
+ * @param {{ partialStart?: string | boolean, partialEnd?: boolean }} [options] - a page cut mid-turn at its start and/or end
  * @returns {import('../registry.js').TurnEvent[]}
  */
-export function parseClaudeRecords(records) {
+export function parseClaudeRecords(records, { partialStart, partialEnd = false } = {}) {
   const events = []
   const index = new Map()
   const put = item => {
@@ -118,13 +119,14 @@ export function parseClaudeRecords(records) {
       })
       turn = null
     } else if (unmarked) {
-      const id = `claude-tail:${counter++}`
+      const id = partialStart ? `tail:${partialStart}:${counter++}` : `claude-tail:${counter++}`
       const end = endedAt ?? lastContentTs
       events.push({
         id: `turn:${id}:end`,
         type: 'turn-end',
         ts: end,
-        turnId: id,
+        // A page that opens mid-turn cannot know the earlier page's turn id; matching any open turn lets it close across the seam.
+        ...(partialStart ? {} : { turnId: id }),
         ...(Number.isFinite(end) ? { endedAt: end } : {}),
         status,
       })
@@ -216,7 +218,7 @@ export function parseClaudeRecords(records) {
       }
     }
   }
-  closeTurn(lastContentTs)
+  if (!partialEnd) closeTurn(lastContentTs)
   return events
 }
 

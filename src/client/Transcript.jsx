@@ -641,13 +641,11 @@ function TurnProcessControl({ turn, open, canCollapse, onToggle, t }) {
   )
 }
 
-export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, onEarlier }) {
-  const start = Math.max(0, events.length - limit)
-  const shown = events.slice(start)
+export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, older, onLoadOlder }) {
   const byTool = new Map()
   for (const task of tasks ?? []) if (task.toolUseId !== undefined) byTool.set(task.toolUseId, task)
   const resolved = policy ?? presentationPolicyFor('detailed')
-  const { turns } = buildTranscript(shown, { policy: resolved, live: live === true })
+  const { turns } = buildTranscript(events, { policy: resolved, live: live === true })
   const [manualTurns, setManualTurns] = useState({})
   const [manualGroups, setManualGroups] = useState({})
   const renderItem = event => (
@@ -749,9 +747,26 @@ export function Transcript({ events, limit, t, tasks, live, policy, onAnswer, on
       )
     }
   }
+  const olderState = older === undefined || !(older.hasMore || older.partial) ? null
+    : !older.hasMore ? 'start'
+      : older.loading ? 'loading'
+        : older.error !== null && older.error !== undefined ? 'error' : 'more'
   return (
     <div className={css.transcript}>
-      {start > 0 && <button type="button" className={css.earlier} onClick={onEarlier}>{t('page.earlier', { n: Math.min(start, 300) })}</button>}
+      {olderState !== null && (
+        <div className={css.older} data-dag-history={olderState}>
+          <button type="button" disabled={!older.hasMore} onClick={onLoadOlder}>
+            {([
+              ['more', t('page.loadOlder')],
+              ['loading', t('page.loadingOlder')],
+              ['error', t('page.retryOlder')],
+              ['start', t('page.historyStart')],
+            ]).map(([state, label]) => (
+              <span key={state} aria-hidden={state !== olderState} className={state === olderState ? undefined : css.historyHidden}>{label}</span>
+            ))}
+          </button>
+        </div>
+      )}
       {rows}
     </div>
   )

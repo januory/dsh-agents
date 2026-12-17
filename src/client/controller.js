@@ -3,6 +3,7 @@ import { unwrap } from '../remote.js'
 import { createSidebarStore } from './sidebarStore.js'
 import { isLive } from './live.js'
 import { selectOpenWindow } from './transcript-window.js'
+import { mergePageEvents } from './transcript-pages.js'
 
 export { isLive }
 
@@ -14,11 +15,11 @@ const TASK_REFRESH_MS = 1_500
 const TAIL_POLL_MS = 1_500
 const TAIL_QUIET_READS = 5
 const TAIL_MAX_READS = 20
-const MAX_RENDERED_EVENTS = 300
 
 export const SOURCES = ['dsh', 'claude', 'codex']
 
 const VIEW_DEFAULTS = { source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: {} }
+const EMPTY_HISTORY = { cursor: null, tailCursor: null, olderCount: 0, hasEarlier: false, historyPartial: false, olderLoading: false, olderError: null }
 
 function emptyBucket() {
   return { list: [], workspaces: [], workspaceOrder: [], active: {}, loaded: false, loading: false, error: null, at: 0 }
@@ -58,7 +59,7 @@ export class AgentCliController {
       error: null,
       turn: null,
       sending: false,
-      historyLimit: MAX_RENDERED_EVENTS,
+      ...EMPTY_HISTORY,
       cwd: null,
       newNonce: 0,
       tasks: [],
@@ -276,8 +277,32 @@ export class AgentCliController {
     this.view.update(d => { d.showHidden = showHidden })
   }
 
-  showEarlier() {
-    this.transcript.update(d => { d.historyLimit += MAX_RENDERED_EVENTS })
+  async loadEarlier() {
+    const state = this.transcript.getSnapshot()
+    if (state.provider === null || state.session?.id === undefined || state.olderLoading) return
+    if (!state.hasEarlier || state.cursor === null) return
+    const key = state.key
+    const cursor = state.cursor
+    this.transcript.update(d => { d.olderLoading = true; d.olderError = null })
+    const answer = await this.call('transcript', state.provider, state.session.id, { before: cursor })
+    if (this.disposed || this.transcript.getSnapshot().key !== key) return
+    if (!answer.ok) {
+      this.transcript.update(d => { d.olderLoading = false; d.olderError = answer.error ?? 'error' })
+      return
+    }
+    this.transcript.update(d => {
+      if (d.cursor?.offset !== cursor.offset || d.cursor?.aligned !== cursor.aligned) return
+      const page = Array.isArray(answer.events) ? answer.events : []
+      const merged = mergePageEvents(page, d.events, d.olderCount)
+      d.events = merged.events
+      d.index = Object.fromEntries(merged.events.map((event, at) => [event.id, at]))
+      d.olderCount = merged.olderCount
+      const next = answer.cursor ?? null
+      if (next !== null) d.cursor = next
+      d.hasEarlier = answer.hasEarlier === true && !(next !== null && next.offset === cursor.offset && next.aligned === cursor.aligned && page.length === 0)
+      d.olderLoading = false
+      d.olderError = null
+    })
   }
 
   /**
@@ -299,7 +324,7 @@ export class AgentCliController {
         error: null,
         turn: null,
         sending: false,
-        historyLimit: MAX_RENDERED_EVENTS,
+        ...EMPTY_HISTORY,
         cwd: options?.cwd ?? null,
         newNonce,
         tasks: [],
@@ -322,14 +347,14 @@ export class AgentCliController {
       error: null,
       turn: null,
       sending: false,
-      historyLimit: MAX_RENDERED_EVENTS,
+      ...EMPTY_HISTORY,
       cwd: null,
       newNonce,
       tasks: [],
       usage: null,
     })
     this.#ensureTaskWatch()
-    const answer = await this.call('transcript', provider, sessionId)
+    const answer = await this.call('transcript', provider, sessionId, undefined)
     if (this.disposed || this.transcript.getSnapshot().key !== key) return
     if (!answer.ok) {
       // A persisted selection can outlive its session file (deleted/renamed);
@@ -346,7 +371,7 @@ export class AgentCliController {
           error: null,
           turn: null,
           sending: false,
-          historyLimit: MAX_RENDERED_EVENTS,
+          ...EMPTY_HISTORY,
           cwd: null,
           newNonce,
           tasks: [],
@@ -369,6 +394,13 @@ export class AgentCliController {
       d.index = Object.fromEntries(events.map((event, i) => [event.id, i]))
       d.tasks = Array.isArray(answer.tasks) ? answer.tasks : []
       d.usage = answer.usage ?? null
+      d.cursor = answer.cursor ?? null
+      d.tailCursor = answer.cursor ?? null
+      d.olderCount = 0
+      d.hasEarlier = answer.hasEarlier === true
+      d.historyPartial = answer.hasEarlier === true
+      d.olderLoading = false
+      d.olderError = null
     })
     this.#seedLaunch(provider, sessionId, answer.options ?? {})
     if (active?.turnId !== undefined) this.#attach(active.turnId, fromSeq, active.startedAt)
@@ -722,7 +754,7 @@ export class AgentCliController {
     const state = this.transcript.getSnapshot()
     if (state.provider === null || state.session?.id === undefined) return
     const key = state.key
-    const answer = await this.call('transcript', state.provider, state.session.id)
+    const answer = await this.call('transcript', state.provider, state.session.id, undefined)
     if (this.disposed || this.transcript.getSnapshot().key !== key || !answer.ok) return
     this.transcript.update(d => { d.usage = answer.usage ?? null })
   }
@@ -762,12 +794,34 @@ export class AgentCliController {
     // would duplicate them under different ids. Only refresh once it settled.
     if (state.turn !== null && isLive(state.turn.status)) { this.#stopTail(); return }
     const key = state.key
-    const answer = await this.call('transcript', state.provider, state.session.id)
+    const from = state.tailCursor ?? null
+    const answer = from === null
+      ? await this.call('transcript', state.provider, state.session.id, undefined)
+      : await this.call('transcript', state.provider, state.session.id, { from })
     if (this.disposed || this.transcript.getSnapshot().key !== key || !answer.ok) return
-    const grew = answer.events.length !== this.transcript.getSnapshot().events.length
+    const current = this.transcript.getSnapshot()
+    const previousTail = from === null ? current.events.length : Math.max(0, current.events.length - current.olderCount)
+    const grew = answer.events.length !== previousTail
     this.transcript.update(d => {
+      const sameRegion = from !== null && d.tailCursor !== null
+        && d.tailCursor.offset === from.offset && d.tailCursor.aligned === from.aligned
+        && answer.cursor !== null && answer.cursor !== undefined
+        && answer.cursor.offset === from.offset && answer.cursor.aligned === from.aligned
+      if (sameRegion) {
+        const merged = mergePageEvents(d.events.slice(0, d.olderCount), answer.events)
+        d.events = merged.events
+        d.index = Object.fromEntries(merged.events.map((event, at) => [event.id, at]))
+        return
+      }
       d.events = answer.events
       d.index = Object.fromEntries(answer.events.map((event, at) => [event.id, at]))
+      d.olderCount = 0
+      d.cursor = answer.cursor ?? null
+      d.tailCursor = answer.cursor ?? null
+      d.hasEarlier = answer.hasEarlier === true
+      d.historyPartial = d.historyPartial || answer.hasEarlier === true
+      d.olderLoading = false
+      d.olderError = null
       d.usage = answer.usage ?? d.usage
     })
     // The CLI keeps working after its turn settles — a background task wakes it,

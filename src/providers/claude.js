@@ -3,13 +3,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { capture, expandHome, parseJsonLine, resolveCommand, spawnLines, versionOf } from './cli.js'
-import { headTail, readRange, tailRecords, tailText } from './files.js'
-import { ClaudeLive, claudeContextTokens, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords, userTextOf } from './claude-format.js'
+import { headTail, parseLines, readJsonlWindow, readRange, tailRecords, tailText } from './files.js'
+import { ClaudeLive, claudeContextTokens, claudeUsageOf, isClaudePrompt, mergeTasks, normalizeTaskStatus, parseClaudeRecords, resultText, summarizeClaude, tasksFromRecords, userTextOf } from './claude-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'plan', 'dontAsk', 'manual', 'bypassPermissions']
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024
+const TRANSCRIPT_PAGE_BYTES = 1024 * 1024
 const MAX_TASK_OUTPUT_BYTES = 128 * 1024
 // The CLI owns its background shells: closing stdin or killing the process
 // group at turn end would kill them before they write a completion record.
@@ -76,6 +77,73 @@ function goalOf(records) {
     }
   }
   return goal ?? null
+}
+
+function pageCut(entries, end) {
+  const goal = end - TRANSCRIPT_PAGE_BYTES
+  let latestPrompt = -1
+  let firstPrompt = -1
+  let lastWithin = -1
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]
+    const prompt = isClaudePrompt(entry.record)
+    if (prompt && firstPrompt === -1) firstPrompt = index
+    if (entry.start > goal) continue
+    lastWithin = index
+    if (prompt) latestPrompt = index
+  }
+  if (latestPrompt !== -1) return latestPrompt
+  if (firstPrompt !== -1) return firstPrompt
+  return lastWithin === -1 ? 0 : lastWithin
+}
+
+function readClaudePage(path, end) {
+  const window = readJsonlWindow(path, { end, maxBytes: MAX_TRANSCRIPT_BYTES })
+  const cut = window.start > 0 && window.entries.length > 0 ? pageCut(window.entries, window.end) : 0
+  const entries = window.entries.slice(cut)
+  const start = entries.length > 0 ? entries[0].start : window.start
+  const aligned = start === 0 || (entries.length > 0 && isClaudePrompt(entries[0].record))
+  return { window, entries, start, aligned }
+}
+
+function pageEvents(entries, { start, aligned, continues }) {
+  return parseClaudeRecords(entries.map(entry => entry.record), {
+    partialStart: aligned ? undefined : String(start),
+    partialEnd: continues === true,
+  })
+}
+
+function claudeTailPage(path) {
+  const page = readClaudePage(path)
+  return {
+    window: page.window,
+    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned }),
+    cursor: { offset: page.start, aligned: page.aligned },
+    hasEarlier: page.start > 0,
+  }
+}
+
+function claudeOlderPage(path, cursor) {
+  const end = cursor?.offset
+  if (!Number.isFinite(end) || end <= 0) return { events: [], cursor: { offset: 0, aligned: true }, hasEarlier: false }
+  const page = readClaudePage(path, end)
+  return {
+    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned, continues: cursor.aligned !== true }),
+    cursor: { offset: page.start, aligned: page.aligned },
+    hasEarlier: page.start > 0,
+  }
+}
+
+function claudeRefreshPage(path, cursor) {
+  const from = cursor?.offset
+  const size = statSync(path).size
+  if (!Number.isFinite(from) || from < 0 || size - from > MAX_TRANSCRIPT_BYTES) return claudeTailPage(path)
+  const records = parseLines(readRange(path, from, size - from))
+  return {
+    events: parseClaudeRecords(records, { partialStart: cursor.aligned === true ? undefined : String(from) }),
+    cursor,
+    hasEarlier: from > 0,
+  }
 }
 
 function optionKey(options) {
@@ -788,12 +856,21 @@ export function createClaudeProvider(config) {
       return (await probeCatalog()).commands
     },
 
-    async readTranscript(id) {
+    async readTranscript(id, page) {
       const path = findPath(id)
+      if (page?.before !== undefined) return claudeOlderPage(path, page.before)
+      if (page?.from !== undefined) return claudeRefreshPage(path, page.from)
       const live = liveSessions().get(id)
       const summary = summarizeFile({ path, id }, live === undefined ? undefined : { live })
-      const { records, hasEarlier } = tailRecords(path, MAX_TRANSCRIPT_BYTES)
-      return { session: { ...summary, hasEarlier }, events: parseClaudeRecords(records), tasks: tasksOf(id), usage: claudeUsageOf(records, configuredWindow ?? modelCapacity.get(summary.model)) }
+      const tail = claudeTailPage(path)
+      return {
+        session: summary,
+        events: tail.events,
+        tasks: tasksOf(id),
+        usage: claudeUsageOf(tail.window.entries.map(entry => entry.record), configuredWindow ?? modelCapacity.get(summary.model)),
+        cursor: tail.cursor,
+        hasEarlier: tail.hasEarlier,
+      }
     },
 
     // The CLI writes attachments between the boundary and the summary it feeds

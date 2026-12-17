@@ -441,7 +441,8 @@ export function createCodexProvider(config) {
       return threads.filter(thread => thread.parentThreadId === null || thread.parentThreadId === undefined).map(summary)
     },
 
-    async readTranscript(id) {
+    async readTranscript(id, page) {
+      if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
       const rpc = await ensure()
       const { thread } = await rpc.request('thread/read', { threadId: id })
       const turns = await readTurns(rpc, id)

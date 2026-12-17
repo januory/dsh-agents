@@ -11,6 +11,10 @@
  * @property {string} [model]
  * @property {string} [path] - native transcript file, when the CLI keeps one
  *
+ * @typedef {object} TranscriptCursor - byte boundary between transcript pages; `aligned` means a record there opens a turn.
+ * @property {number} offset
+ * @property {boolean} aligned
+ *
  * @typedef {object} TurnEvent - normalized, provider-independent transcript item.
  * @property {string} id - stable across streaming updates of the same item
  * @property {number} [seq] - assigned by the turn manager for live events
@@ -64,7 +68,7 @@
  * @property {string} label
  * @property {() => Promise<{ available: boolean, command: string, version?: string, error?: string }>} detect
  * @property {(options?: { keep?: (sessionId: string) => boolean }) => Promise<SessionSummary[]>} listSessions - `keep` forces a row the provider would otherwise drop as empty
- * @property {(sessionId: string) => Promise<{ session: SessionSummary, events: TurnEvent[] }>} readTranscript
+ * @property {(sessionId: string, page?: { before?: TranscriptCursor, from?: TranscriptCursor }) => Promise<{ session?: SessionSummary, events: TurnEvent[], tasks?: object[], usage?: object, cursor?: TranscriptCursor, hasEarlier?: boolean }>} readTranscript
  * @property {(sessionId: string, boundaryId: string) => Promise<string | null>} [compactionSummary] - the summary a compaction boundary wrote for the model
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
  * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string }[]>} [listModels]
