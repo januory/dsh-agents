@@ -167,6 +167,63 @@ test('a missing codex command is reported, not thrown', async () => {
   }
 })
 
+test('codex subagent transcript streams running items before the child turn settles', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'SUBAGENT_LIVE' })
+    const parent = await waitStatus(s.turns, turnId, ['done'])
+    const sessionId = parent.sessionId
+    const catalog = await s.provider.subagentCatalog(sessionId)
+    const child = catalog.find(entry => entry.label === 'live subagent')
+    assert.ok(child)
+    assert.equal(child.activity, 'running')
+
+    let live
+    const untilLive = Date.now() + 1000
+    while (Date.now() < untilLive) {
+      live = await s.provider.readSubagentTranscript(sessionId, child.id)
+      const tool = live.events.find(event => event.type === 'tool' && event.name === 'Bash')
+      if (tool?.status === 'running') break
+      await sleep(20)
+    }
+    const running = live.events.find(event => event.type === 'tool' && event.name === 'Bash')
+    assert.ok(running, 'running command should be visible before the child turn settles')
+    assert.equal(running.status, 'running')
+    assert.match(running.input.command, /sleep 20/)
+    assert.equal(live.events.some(event => event.type === 'turn-end'), false)
+
+    let streamed
+    const untilOutput = Date.now() + 1000
+    while (Date.now() < untilOutput) {
+      streamed = await s.provider.readSubagentTranscript(sessionId, child.id)
+      const tool = streamed.events.find(event => event.type === 'tool' && event.name === 'Bash')
+      if (tool?.output?.includes('running')) break
+      await sleep(20)
+    }
+    const streaming = streamed.events.find(event => event.type === 'tool' && event.name === 'Bash')
+    assert.match(streaming.output, /running/)
+
+    const resumes = s.requests().filter(request => request.method === 'thread/resume' && request.params.threadId === child.id)
+    assert.equal(resumes.length, 1)
+
+    let final
+    const untilDone = Date.now() + 3000
+    while (Date.now() < untilDone) {
+      final = await s.provider.readSubagentTranscript(sessionId, child.id)
+      const tool = final.events.find(event => event.type === 'tool' && event.name === 'Bash')
+      if (tool?.status === 'done' && final.subagent.activity === 'inactive') break
+      await sleep(40)
+    }
+    const doneTool = final.events.find(event => event.type === 'tool' && event.name === 'Bash')
+    assert.equal(doneTool.status, 'done')
+    assert.equal(doneTool.output, 'running\ndone\n')
+    assert.equal(final.subagent.activity, 'inactive')
+    assert.equal(final.events.filter(event => event.type === 'turn-end').length, 1)
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('codex subagent catalog and transcript follow descendant threads', async () => {
   const s = setup()
   try {

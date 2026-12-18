@@ -143,6 +143,9 @@ export function createCodexProvider(config) {
   const threadEvidence = new Map()
   const processItems = new Map()
   const ownThreads = new Set()
+  const liveThreads = new Map()
+  const watchedThreads = new Set()
+  const watchTimers = new Map()
 
   function rolloutFile(id) {
     const root = join(home ?? join(homedir(), '.codex'), 'sessions')
@@ -187,19 +190,239 @@ export function createCodexProvider(config) {
     return routers.get(threadId)
   }
 
-  function onNotification(method, params) {
-    const router = route(params.threadId)
-    if (method === 'item/commandExecution/outputDelta') {
-      const target = processItems.get(params.processId)
-      if (target === undefined) return
-      const owner = route(target.threadId)
-      if (owner === undefined) return
-      const text = Buffer.from(params.deltaBase64 ?? '', 'base64').toString('utf8')
-      owner.appendOutput(target.itemId, text)
+  function cancelWatchTimer(threadId) {
+    const timer = watchTimers.get(threadId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      watchTimers.delete(threadId)
+    }
+  }
+
+  function resetLiveThreads() {
+    for (const timer of watchTimers.values()) clearTimeout(timer)
+    watchTimers.clear()
+    watchedThreads.clear()
+    liveThreads.clear()
+  }
+
+  function scheduleLiveRelease(threadId) {
+    if (!watchedThreads.has(threadId) || watchTimers.has(threadId)) return
+    const timer = setTimeout(() => {
+      watchTimers.delete(threadId)
+      if (!watchedThreads.delete(threadId)) return
+      liveThreads.delete(threadId)
+      const rpc = client
+      if (rpc !== undefined && !rpc.closed) void rpc.request('thread/unsubscribe', { threadId }).catch(() => {})
+    }, 4000)
+    timer.unref?.()
+    watchTimers.set(threadId, timer)
+  }
+
+  async function watchThread(rpc, threadId) {
+    if (watchedThreads.has(threadId) || routers.has(threadId) || ownThreads.has(threadId)) return
+    watchedThreads.add(threadId)
+    cancelWatchTimer(threadId)
+    try {
+      await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
+    } catch {
+      watchedThreads.delete(threadId)
+      liveThreads.delete(threadId)
+    }
+  }
+
+  function ensureLiveTurn(threadId, turnId) {
+    let state = liveThreads.get(threadId)
+    if (state === undefined) {
+      state = { turns: new Map() }
+      liveThreads.set(threadId, state)
+    }
+    const id = typeof turnId === 'string' && turnId !== '' ? turnId : 'live'
+    let turn = state.turns.get(id)
+    if (turn === undefined) {
+      turn = { id, status: 'inProgress', items: new Map() }
+      state.turns.set(id, turn)
+    }
+    return turn
+  }
+
+  function liveEntryOf(turn, item, startedAtMs) {
+    const id = item.id ?? `${item.type ?? 'item'}:${startedAtMs ?? Date.now()}`
+    const existing = turn.items.get(id)
+    const entry = existing ?? { item: {}, startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : Date.now() }
+    entry.item = { ...entry.item, ...item }
+    if (Number.isFinite(startedAtMs) && entry.startedAtMs === undefined) entry.startedAtMs = startedAtMs
+    if (item.type === 'agentMessage' && entry.text === undefined) entry.text = item.text ?? ''
+    if (item.type === 'commandExecution' && entry.output === undefined) entry.output = item.aggregatedOutput ?? ''
+    turn.items.set(id, entry)
+    if (turn.startedAt === undefined && Number.isFinite(entry.startedAtMs)) turn.startedAt = entry.startedAtMs / 1000
+    return { id, entry }
+  }
+
+  function liveItemOf(entry) {
+    const item = { ...entry.item }
+    if (entry.startedAtMs !== undefined) item.startedAtMs = item.startedAtMs ?? entry.startedAtMs
+    if (entry.completed) {
+      if (entry.completedAtMs !== undefined) item.completedAtMs = item.completedAtMs ?? entry.completedAtMs
+      return item
+    }
+    if (item.type === 'agentMessage' && entry.text !== undefined) item.text = entry.text
+    if (item.type === 'commandExecution' && entry.output !== undefined) item.aggregatedOutput = entry.output
+    if (item.type === 'reasoning') {
+      if (entry.summaryText !== undefined) item.summary = [entry.summaryText]
+      if (entry.contentText !== undefined) item.content = [entry.contentText]
+    }
+    return item
+  }
+
+  function onLiveNotification(method, params) {
+    const threadId = params.threadId
+    if (typeof threadId !== 'string' || !watchedThreads.has(threadId)) return
+    if (method === 'turn/started') {
+      cancelWatchTimer(threadId)
+      const turn = ensureLiveTurn(threadId, params.turn?.id)
+      if (params.turn?.status !== undefined) turn.status = params.turn.status
+      if (Number.isFinite(params.turn?.startedAt)) turn.startedAt = params.turn.startedAt
       return
     }
-    if (router === undefined) return
-    router.onNotification(method, params)
+    if (method === 'turn/completed') {
+      const turn = ensureLiveTurn(threadId, params.turn?.id)
+      turn.status = params.turn?.status ?? 'completed'
+      if (Number.isFinite(params.turn?.completedAt)) turn.completedAt = params.turn.completedAt
+      else if (Number.isFinite(params.turn?.durationMs) && turn.startedAt !== undefined) turn.completedAt = turn.startedAt + params.turn.durationMs / 1000
+      else turn.completedAt = Date.now() / 1000
+      const error = params.turn?.error
+      if (typeof error === 'string') turn.error = error
+      else if (typeof error?.message === 'string') turn.error = error.message
+      scheduleLiveRelease(threadId)
+      return
+    }
+    if (method === 'item/started') {
+      if (params.item === undefined || params.item === null) return
+      cancelWatchTimer(threadId)
+      const turn = ensureLiveTurn(threadId, params.turnId)
+      const { entry } = liveEntryOf(turn, params.item, params.startedAtMs)
+      if (!entry.completed) entry.item = { ...entry.item, ...params.item }
+      return
+    }
+    if (method === 'item/completed') {
+      if (params.item === undefined || params.item === null) return
+      const turn = ensureLiveTurn(threadId, params.turnId)
+      const { entry } = liveEntryOf(turn, params.item, params.startedAtMs)
+      entry.item = { ...entry.item, ...params.item }
+      entry.completed = true
+      entry.completedAtMs = Number.isFinite(params.completedAtMs) ? params.completedAtMs : Date.now()
+      if (entry.item.type === 'agentMessage') entry.text = entry.item.text ?? entry.text
+      if (entry.item.type === 'commandExecution') entry.output = entry.item.aggregatedOutput ?? entry.output
+      return
+    }
+    if (method === 'item/agentMessage/delta') {
+      const turn = ensureLiveTurn(threadId, params.turnId)
+      const id = params.itemId
+      if (typeof id !== 'string') return
+      let entry = turn.items.get(id)
+      if (entry === undefined) entry = liveEntryOf(turn, { type: 'agentMessage', id, text: '' }, Date.now()).entry
+      entry.text = (entry.text ?? entry.item.text ?? '') + (params.delta ?? '')
+      entry.item.text = entry.text
+      return
+    }
+    if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+      const turn = ensureLiveTurn(threadId, params.turnId)
+      const id = params.itemId
+      if (typeof id !== 'string') return
+      let entry = turn.items.get(id)
+      if (entry === undefined) entry = liveEntryOf(turn, { type: 'reasoning', id, summary: [], content: [] }, Date.now()).entry
+      if (method === 'item/reasoning/summaryTextDelta') entry.summaryText = (entry.summaryText ?? '') + (params.delta ?? '')
+      else entry.contentText = (entry.contentText ?? '') + (params.delta ?? '')
+      return
+    }
+    if (method === 'item/commandExecution/outputDelta') {
+      const state = liveThreads.get(threadId)
+      if (state === undefined) return
+      const text = params.delta !== undefined
+        ? String(params.delta)
+        : Buffer.from(params.deltaBase64 ?? '', 'base64').toString('utf8')
+      for (const turn of state.turns.values()) {
+        if (params.turnId !== undefined && turn.id !== params.turnId) continue
+        let entry = typeof params.itemId === 'string' ? turn.items.get(params.itemId) : undefined
+        if (entry === undefined && params.processId !== undefined) {
+          for (const candidate of turn.items.values()) {
+            if (candidate.item.processId === params.processId) { entry = candidate; break }
+          }
+        }
+        if (entry === undefined) continue
+        entry.output = (entry.output ?? entry.item.aggregatedOutput ?? '') + text
+        entry.item.aggregatedOutput = entry.output
+      }
+      return
+    }
+    if (method === 'thread/tokenUsage/updated' && params.tokenUsage !== undefined) {
+      threadUsage.set(threadId, usageFromReport(params.tokenUsage))
+    }
+  }
+
+  function mergeLiveTurns(persistedTurns, state) {
+    const out = [...persistedTurns]
+    for (const live of state.turns.values()) {
+      const persisted = live.id === 'live' ? undefined : persistedTurns.find(turn => turn.id === live.id)
+      const items = new Map()
+      for (const item of persisted?.items ?? []) if (item.id !== undefined) items.set(item.id, item)
+      for (const entry of live.items.values()) {
+        const item = liveItemOf(entry)
+        if (item.id !== undefined && !items.has(item.id)) items.set(item.id, item)
+      }
+      const extra = (persisted?.items ?? []).filter(item => item.id === undefined)
+      if (persisted !== undefined) {
+        const terminal = persisted.status !== undefined && persisted.status !== 'inProgress'
+        const status = terminal ? persisted.status : (live.status ?? persisted.status)
+        const completedAt = persisted.completedAt ?? (status !== 'inProgress' ? live.completedAt : undefined)
+        const error = persisted.error ?? live.error
+        const index = out.indexOf(persisted)
+        out[index] = {
+          ...persisted,
+          status,
+          items: [...items.values(), ...extra],
+          ...(completedAt !== undefined ? { completedAt } : {}),
+          ...(error !== undefined ? { error } : {}),
+        }
+        continue
+      }
+      if (items.size === 0 && live.status === undefined) continue
+      const stamps = [...items.values()].map(item => item.startedAtMs).filter(Number.isFinite)
+      const startedAt = live.startedAt ?? (stamps.length > 0 ? Math.min(...stamps) / 1000 : undefined)
+      const terminal = live.status !== 'inProgress'
+      out.push({
+        id: live.id === 'live' ? `live:${startedAt ?? 0}` : live.id,
+        status: live.status ?? 'inProgress',
+        ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(terminal && live.completedAt !== undefined ? { completedAt: live.completedAt } : {}),
+        ...(live.error !== undefined ? { error: live.error } : {}),
+        items: [...items.values(), ...extra],
+      })
+    }
+    return out
+  }
+
+  function onNotification(method, params) {
+    const router = route(params.threadId)
+    const watching = typeof params.threadId === 'string' && watchedThreads.has(params.threadId)
+    if (method === 'item/commandExecution/outputDelta') {
+      const target = processItems.get(params.processId)
+      if (target !== undefined) {
+        const owner = route(target.threadId)
+        if (owner !== undefined) {
+          const text = Buffer.from(params.deltaBase64 ?? '', 'base64').toString('utf8')
+          owner.appendOutput(target.itemId, text)
+          return
+        }
+      }
+      if (watching) onLiveNotification(method, params)
+      return
+    }
+    if (router !== undefined) {
+      router.onNotification(method, params)
+      return
+    }
+    if (watching) onLiveNotification(method, params)
   }
 
   async function ensure() {
@@ -224,6 +447,7 @@ export function createCodexProvider(config) {
         for (const router of routers.values()) router.fail(reason)
         routers.clear()
         processItems.clear()
+        resetLiveThreads()
         if (client === rpc) client = undefined
       })
       try {
@@ -390,9 +614,12 @@ export function createCodexProvider(config) {
     }
   }
 
-  async function loadThread(rpc, id) {
+  async function loadThread(rpc, id, options = {}) {
     const { thread } = await rpc.request('thread/read', { threadId: id })
-    const turns = await readTurns(rpc, id)
+    if (options.watchLive === true && thread?.status?.type === 'active') await watchThread(rpc, id)
+    const persistedTurns = await readTurns(rpc, id)
+    const live = liveThreads.get(id)
+    const turns = live === undefined ? persistedTurns : mergeLiveTurns(persistedTurns, live)
     const base = (thread.createdAt ?? 0) * 1000
     const events = []
     const entries = []
@@ -590,7 +817,7 @@ export function createCodexProvider(config) {
     async readSubagentTranscript(parentSessionId, childId, page) {
       if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
       const rpc = await ensure()
-      const { thread, events, usage, tasks } = await loadThread(rpc, childId)
+      const { thread, events, usage, tasks } = await loadThread(rpc, childId, { watchLive: true })
       return { session: summary(thread), events, usage, tasks, subagent: subagentEntryOf(thread, parentSessionId) }
     },
 
@@ -987,6 +1214,7 @@ export function createCodexProvider(config) {
       for (const router of routers.values()) router.fail('codex: provider unloaded')
       routers.clear()
       ownThreads.clear()
+      resetLiveThreads()
       client?.close()
       client = undefined
     },

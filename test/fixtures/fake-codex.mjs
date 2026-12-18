@@ -17,6 +17,7 @@ if (process.argv.includes('--version')) {
 }
 
 const threads = new Map()
+const subscribed = new Set()
 let goal = null
 const out = frame => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`)
 const reply = (id, result) => out({ id, result })
@@ -74,6 +75,15 @@ rl.on('line', line => {
       Object.assign(thread, { cwd: params.cwd ?? thread.cwd, model: params.model ?? thread.model ?? 'fake-codex', updatedAt: now() })
       threads.set(thread.id, thread)
       reply(id, { thread })
+      if (method === 'thread/resume' && thread.liveTurn && !subscribed.has(thread.id)) {
+        subscribed.add(thread.id)
+        const live = thread.liveTurn
+        notify('item/started', { threadId: thread.id, turnId: live.id, item: { ...live.item }, startedAtMs: live.item.startedAtMs })
+        setTimeout(() => {
+          if (thread.liveTurn !== live) return
+          notify('item/commandExecution/outputDelta', { threadId: thread.id, turnId: live.id, itemId: live.item.id, delta: live.output })
+        }, 40)
+      }
       return
     }
     case 'turn/start': {
@@ -139,6 +149,59 @@ rl.on('line', line => {
           notify('item/completed', { threadId: thread.id, item: activity })
           notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
         }, 300)
+        return
+      }
+      if (text === 'SUBAGENT_LIVE') {
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        const childId = `live-child-${randomUUID().slice(0, 6)}`
+        const liveTurnId = `live-turn-${randomUUID().slice(0, 6)}`
+        const startedAtMs = Date.now()
+        const live = {
+          id: liveTurnId,
+          status: 'inProgress',
+          startedAt: now(),
+          startedAtMs,
+          output: 'running\n',
+          durationMs: 2000,
+          item: { type: 'commandExecution', id: 'live-ce1', command: 'sleep 20', cwd: thread.cwd, source: 'unifiedExecStartup', status: 'inProgress', processId: 'live-proc', startedAtMs },
+        }
+        const child = {
+          id: childId, parentThreadId: thread.id, createdAt: now(), updatedAt: now(), preview: 'live subagent',
+          status: { type: 'active' }, source: 'subAgent', historyMode: 'native', model: 'fake-codex', cwd: thread.cwd,
+          canAcceptDirectInput: false,
+          items: [],
+          liveTurn: live,
+        }
+        threads.set(childId, child)
+        const agent = { type: 'collabAgentToolCall', id: 'ca-live', tool: 'spawn_agent', prompt: 'live subagent', receiverThreadIds: [childId], agentsStates: { [childId]: { status: 'inProgress' } }, status: 'inProgress', startedAtMs }
+        thread.items.push({ type: 'userMessage', id: `${turnId}-u`, content: params.input }, agent)
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('item/started', { threadId: thread.id, item: agent })
+        }, 20)
+        setTimeout(() => {
+          agent.status = 'completed'
+          agent.completedAtMs = Date.now()
+          notify('item/completed', { threadId: thread.id, item: agent })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed', completedAt: now() } })
+        }, 80)
+        setTimeout(() => {
+          const current = child.liveTurn
+          if (current === undefined) return
+          const completedAtMs = Date.now()
+          const completedItem = { ...current.item, status: 'completed', aggregatedOutput: `${current.output}done\n`, exitCode: 0, durationMs: current.durationMs, completedAtMs }
+          child.items.push({ type: 'userMessage', id: 'live-u1', content: [{ type: 'text', text: 'live subagent' }] }, completedItem)
+          child.turns = [{ id: current.id, status: 'completed', startedAt: current.startedAt, completedAt: now(), durationMs: current.durationMs, items: child.items }]
+          child.liveTurn = undefined
+          child.status = { type: 'idle' }
+          child.updatedAt = now()
+          if (subscribed.has(childId)) {
+            notify('item/completed', { threadId: childId, turnId: current.id, item: completedItem, completedAtMs })
+            notify('thread/status/changed', { threadId: childId, status: { type: 'idle' } })
+            notify('turn/completed', { threadId: childId, turn: { id: current.id, status: 'completed', startedAt: current.startedAt, completedAt: now(), durationMs: current.durationMs } })
+          }
+        }, 2000)
         return
       }
       if (text === 'HANG') {
@@ -246,9 +309,18 @@ rl.on('line', line => {
     case 'thread/read':
       reply(id, { thread: threads.get(params.threadId) })
       return
-    case 'thread/turns/list':
-      reply(id, { data: [{ items: threads.get(params.threadId)?.items ?? [] }], nextCursor: null })
+    case 'thread/turns/list': {
+      const thread = threads.get(params.threadId)
+      if (thread?.liveTurn) {
+        const live = thread.liveTurn
+        reply(id, { data: [{ id: live.id, status: live.status, startedAt: live.startedAt, items: [] }], nextCursor: null })
+      } else if (Array.isArray(thread?.turns)) {
+        reply(id, { data: thread.turns, nextCursor: null })
+      } else {
+        reply(id, { data: [{ items: thread?.items ?? [] }], nextCursor: null })
+      }
       return
+    }
     case 'mcpServerStatus/list':
       reply(id, {
         data: [

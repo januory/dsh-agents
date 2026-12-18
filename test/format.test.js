@@ -349,6 +349,15 @@ test('a codex turn becomes boundary markers plus ordered items with duration and
   const running = codexTurnToEvents({ id: 'turn-d', status: 'inProgress', startedAt: 40, items: [] }, 0)
   assert.equal(running.some(event => event.type === 'turn-end'), false)
   assert.equal(running[0].startedAt, 40000)
+  const streaming = codexTurnToEvents({ id: 'turn-live', status: 'inProgress', startedAt: 80, items: [
+    { type: 'commandExecution', id: 'live-c', command: 'sleep 20', status: 'inProgress', startedAtMs: 81000 },
+    { type: 'agentMessage', id: 'live-a1', text: 'partial', startedAtMs: 82000 },
+    { type: 'agentMessage', id: 'live-a2', text: 'final', startedAtMs: 83000, completedAtMs: 84000 },
+  ] }, 0)
+  assert.equal(streaming.some(event => event.type === 'turn-end'), false)
+  assert.equal(content(streaming).find(event => event.id === 'live-c').status, 'running')
+  assert.equal(content(streaming).find(event => event.id === 'live-a1').done, false)
+  assert.equal(content(streaming).find(event => event.id === 'live-a2').done, true)
 
   const manual = codexTurnToEvents({ id: 'turn-m', status: 'completed', startedAt: 50, completedAt: 60, items: [{ type: 'contextCompaction', id: 'c1', startedAtMs: 51000, completedAtMs: 60000 }] }, 0)
   assert.equal(content(manual).find(event => event.reason === 'compact').manual, true)

@@ -307,9 +307,14 @@ export function codexTurnToEvents(turn, base) {
     ...(startedAt === undefined ? {} : { startedAt }),
   }]
   let lastTs = startedAt ?? itemBase
+  const active = turn.status === 'inProgress'
   for (const item of orderCodexItems(items, itemBase)) {
     const stamp = codexItemStamp(item, itemBase)
-    const event = codexItemToEvent(item, stamp, true)
+    const status = item.status
+    const done = !active
+      || item.completedAtMs !== undefined
+      || (status !== undefined && status !== 'inProgress' && status !== 'in_progress' && status !== 'running' && status !== 'pendingInit')
+    const event = codexItemToEvent(item, stamp, done)
     if (event === undefined) continue
     events.push(manualCompaction && event.type === 'turn' && event.reason === 'compact' ? { ...event, manual: true } : event)
     if (Number.isFinite(stamp)) lastTs = Math.max(lastTs, stamp)
