@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileTypeIcon, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FileTypeIcon, IconAgentsOutlineRegular, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SIDEBAR_AUTO_FULLSCREEN, SIDEBAR_KEY_STEP, TAB_TYPES, clampWidth } from './sidebar.js'
 import { CompactionSummary } from './CompactionSummary.jsx'
 import { McpPanel } from './McpPanel.jsx'
+import { SubagentChat } from './SubagentChat.jsx'
+import { describeSubagent } from './subagents.js'
 import css from './RightSidebar.module.css'
 
 function CompassGlyph({ size = 16, className }) {
@@ -45,9 +47,9 @@ function McpGlyph({ size = 16, className }) {
 // dsh's compaction summary tab is a Markdown document, so it wears the Markdown file icon.
 const MarkdownTabGlyph = props => <FileTypeIcon kind="markdown" {...props} />
 
-const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph, compact: MarkdownTabGlyph }
+const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph, compact: MarkdownTabGlyph, agent: IconAgentsOutlineRegular }
 
-export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp, compactionSummary }) {
+export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp, compactionSummary, rootId, subagents, loadSubagentTranscript, transcriptPolicy }) {
   const surface = useSidebar(s => s.bySession[sessionKey])
   const [viewport, setViewport] = useState(() => window.innerWidth)
   const drag = useRef(null)
@@ -109,6 +111,13 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
                 const Icon = TAB_ICONS[type?.icon] ?? CompassGlyph
                 const isActive = tab.id === active.id
                 const closable = !(tab.kind === 'guide' && tabs.length === 1)
+                let title
+                if (tab.kind === 'subagentchat') {
+                  const entry = (subagents ?? []).find(candidate => candidate.id === tab.data?.id)
+                  title = entry !== undefined
+                    ? describeSubagent(entry, t).primaryLabel
+                    : tab.data?.label || tab.data?.id || t('subagent.sidebar.chat')
+                } else title = t(type?.titleKey ?? 'sidebar.tab.guide')
                 return (
                   <div
                     key={tab.id}
@@ -120,7 +129,7 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
                     onClick={() => actions.focusTab(sessionKey, tab.id)}
                     onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { actions.focusTab(sessionKey, tab.id); event.preventDefault() } }}
                   >
-                    <span className={css.tabTitle}><Icon size={16} className={css.tabIcon} />{t(type?.titleKey ?? 'sidebar.tab.guide')}</span>
+                    <span className={css.tabTitle}><Icon size={16} className={css.tabIcon} />{title}</span>
                     {closable && (
                       <button type="button" className={css.tabClose} aria-label={t('sidebar.closeTab')} onClick={event => { event.stopPropagation(); actions.closeTab(sessionKey, tab.id) }}>
                         <IconCloseOutlineRegular size={14} />
@@ -169,7 +178,21 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
                 ? <McpPanel key={sessionKey} provider={provider} sessionId={sessionId} cwd={cwd} mcp={mcp} t={t} />
                 : active.kind === 'compaction'
                   ? <CompactionSummary key={`${sessionKey}:${active.data?.id ?? ''}`} provider={provider} sessionId={sessionId} boundaryId={active.data?.id} summary={compactionSummary} t={t} />
-                  : <p className={css.unavailable} data-sidebar-right-unavailable>{t('sidebar.tab.unavailable')}</p>}
+                  : active.kind === 'subagentchat'
+                    ? (
+                      <SubagentChat
+                        key={`${sessionKey}:${active.id}:${active.data?.id ?? ''}`}
+                        provider={provider}
+                        rootId={rootId ?? active.data?.parentId}
+                        childId={active.data?.id}
+                        entry={(subagents ?? []).find(candidate => candidate.id === active.data?.id)}
+                        mode={active.data?.mode}
+                        loadTranscript={loadSubagentTranscript}
+                        policy={transcriptPolicy}
+                        t={t}
+                      />
+                    )
+                    : <p className={css.unavailable} data-sidebar-right-unavailable>{t('sidebar.tab.unavailable')}</p>}
           </div>
         </div>
       </div>

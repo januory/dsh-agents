@@ -43,9 +43,31 @@ rl.on('line', line => {
     case 'model/list':
       reply(id, { data: [{ model: 'fake-codex', displayName: 'Fake Codex', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' }], nextCursor: null })
       return
-    case 'thread/list':
-      reply(id, { data: [...threads.values()], nextCursor: null })
+    case 'thread/list': {
+      const sourceOf = thread => typeof thread.source === 'string' ? thread.source : thread.source?.custom
+      const descendantsOf = ancestorId => {
+        const out = []
+        for (const thread of threads.values()) {
+          let current = thread
+          const seen = new Set()
+          while (current.parentThreadId) {
+            if (seen.has(current.parentThreadId)) break
+            seen.add(current.parentThreadId)
+            if (current.parentThreadId === ancestorId) { out.push(thread); break }
+            current = threads.get(current.parentThreadId)
+            if (current === undefined) break
+          }
+        }
+        return out
+      }
+      let data = [...threads.values()]
+      if (params.ancestorThreadId !== undefined) data = descendantsOf(params.ancestorThreadId)
+      else if (params.parentThreadId !== undefined) data = data.filter(thread => thread.parentThreadId === params.parentThreadId)
+      if (Array.isArray(params.sourceKinds) && params.sourceKinds.length > 0) data = data.filter(thread => params.sourceKinds.includes(sourceOf(thread)))
+      if (params.archived === false) data = data.filter(thread => thread.archived !== true)
+      reply(id, { data, nextCursor: null })
       return
+    }
     case 'thread/start':
     case 'thread/resume': {
       const thread = threads.get(params.threadId) ?? { id: `fake-${randomUUID().slice(0, 8)}`, createdAt: now(), preview: '', status: { type: 'idle' }, source: 'cli', historyMode: 'native', items: [] }
@@ -76,6 +98,47 @@ rl.on('line', line => {
           notify('item/completed', { threadId: thread.id, item: shell })
           notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
         }, 400)
+        return
+      }
+      if (text === 'SUBAGENT') {
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        const childId = `child-${randomUUID().slice(0, 6)}`
+        const nestedId = `nested-${randomUUID().slice(0, 6)}`
+        const child = {
+          id: childId, parentThreadId: thread.id, createdAt: now(), updatedAt: now(), preview: 'inspect repo',
+          status: { type: 'active' }, source: 'subAgent', historyMode: 'native', model: 'fake-codex', cwd: thread.cwd,
+          canAcceptDirectInput: null,
+          items: [{ type: 'userMessage', id: 'sub-u1', content: [{ type: 'text', text: 'inspect repo' }] }, { type: 'agentMessage', id: 'sub-a1', text: 'child done' }],
+        }
+        const nested = {
+          id: nestedId, parentThreadId: childId, createdAt: now() + 1, updatedAt: now() + 1, preview: 'nested task',
+          status: { type: 'idle' }, source: 'subAgent', historyMode: 'native', model: 'fake-codex', cwd: thread.cwd,
+          agentNickname: 'scout', agentRole: 'Explore', canAcceptDirectInput: false,
+          items: [{ type: 'userMessage', id: 'nest-u1', content: [{ type: 'text', text: 'nested task' }] }, { type: 'agentMessage', id: 'nest-a1', text: 'nested done' }],
+        }
+        threads.set(childId, child)
+        threads.set(nestedId, nested)
+        const agent = { type: 'collabAgentToolCall', id: 'ca-sub', tool: 'spawn_agent', prompt: 'inspect repo', receiverThreadIds: [childId], agentsStates: { [childId]: { status: 'inProgress' } }, status: 'inProgress' }
+        const user = { type: 'userMessage', id: 'u-sub', content: params.input }
+        thread.items.push(user, agent)
+        thread.updatedAt = now()
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('item/started', { threadId: thread.id, item: agent })
+        }, 20)
+        setTimeout(() => {
+          agent.status = 'completed'
+          agent.agentsStates = { [childId]: { status: 'completed' } }
+          agent.completedAtMs = Date.now()
+          child.status = { type: 'idle' }
+          child.updatedAt = now()
+          const activity = { type: 'subAgentActivity', id: 'sa-sub', kind: 'completed', agentPath: 'spawn_agent', agentThreadId: childId, model: 'fake-codex', completedAtMs: Date.now() }
+          thread.items.push(activity)
+          notify('item/completed', { threadId: thread.id, item: agent })
+          notify('item/completed', { threadId: thread.id, item: activity })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 300)
         return
       }
       if (text === 'HANG') {

@@ -64,6 +64,9 @@ export function apply(ctx) {
       void controller.open(provider, sessionId, options)
       ctx.layout.selectPanel(PANEL_ID)
     },
+    openSubagent: (provider, entry) => controller.openSubagent(provider, entry),
+    loadSubagentTranscript: (provider, parentSessionId, childId, page) => controller.loadSubagentTranscript(provider, parentSessionId, childId, page),
+    refreshSubagents: () => controller.refreshSubagents(),
     setQuery: query => controller.setQuery(query),
     toggleGroup: key => controller.toggleGroup(key),
     setGroupBy: mode => controller.setGroupBy(mode),

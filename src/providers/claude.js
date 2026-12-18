@@ -79,14 +79,14 @@ function goalOf(records) {
   return goal ?? null
 }
 
-function pageCut(entries, end) {
+function pageCut(entries, end, includeSidechain = false) {
   const goal = end - TRANSCRIPT_PAGE_BYTES
   let latestPrompt = -1
   let firstPrompt = -1
   let lastWithin = -1
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]
-    const prompt = isClaudePrompt(entry.record)
+    const prompt = isClaudePrompt(entry.record, includeSidechain)
     if (prompt && firstPrompt === -1) firstPrompt = index
     if (entry.start > goal) continue
     lastWithin = index
@@ -97,50 +97,51 @@ function pageCut(entries, end) {
   return lastWithin === -1 ? 0 : lastWithin
 }
 
-function readClaudePage(path, end) {
+function readClaudePage(path, end, includeSidechain = false) {
   const window = readJsonlWindow(path, { end, maxBytes: MAX_TRANSCRIPT_BYTES })
-  const cut = window.start > 0 && window.entries.length > 0 ? pageCut(window.entries, window.end) : 0
+  const cut = window.start > 0 && window.entries.length > 0 ? pageCut(window.entries, window.end, includeSidechain) : 0
   const entries = window.entries.slice(cut)
   const start = entries.length > 0 ? entries[0].start : window.start
-  const aligned = start === 0 || (entries.length > 0 && isClaudePrompt(entries[0].record))
+  const aligned = start === 0 || (entries.length > 0 && isClaudePrompt(entries[0].record, includeSidechain))
   return { window, entries, start, aligned }
 }
 
-function pageEvents(entries, { start, aligned, continues }) {
+function pageEvents(entries, { start, aligned, continues, includeSidechain = false }) {
   return parseClaudeRecords(entries.map(entry => entry.record), {
     partialStart: aligned ? undefined : String(start),
     partialEnd: continues === true,
+    includeSidechain,
   })
 }
 
-function claudeTailPage(path) {
-  const page = readClaudePage(path)
+function claudeTailPage(path, includeSidechain = false) {
+  const page = readClaudePage(path, undefined, includeSidechain)
   return {
     window: page.window,
-    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned }),
+    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned, includeSidechain }),
     cursor: { offset: page.start, aligned: page.aligned },
     hasEarlier: page.start > 0,
   }
 }
 
-function claudeOlderPage(path, cursor) {
+function claudeOlderPage(path, cursor, includeSidechain = false) {
   const end = cursor?.offset
   if (!Number.isFinite(end) || end <= 0) return { events: [], cursor: { offset: 0, aligned: true }, hasEarlier: false }
-  const page = readClaudePage(path, end)
+  const page = readClaudePage(path, end, includeSidechain)
   return {
-    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned, continues: cursor.aligned !== true }),
+    events: pageEvents(page.entries, { start: page.start, aligned: page.aligned, continues: cursor.aligned !== true, includeSidechain }),
     cursor: { offset: page.start, aligned: page.aligned },
     hasEarlier: page.start > 0,
   }
 }
 
-function claudeRefreshPage(path, cursor) {
+function claudeRefreshPage(path, cursor, includeSidechain = false) {
   const from = cursor?.offset
   const size = statSync(path).size
-  if (!Number.isFinite(from) || from < 0 || size - from > MAX_TRANSCRIPT_BYTES) return claudeTailPage(path)
+  if (!Number.isFinite(from) || from < 0 || size - from > MAX_TRANSCRIPT_BYTES) return claudeTailPage(path, includeSidechain)
   const records = parseLines(readRange(path, from, size - from))
   return {
-    events: parseClaudeRecords(records, { partialStart: cursor.aligned === true ? undefined : String(from) }),
+    events: parseClaudeRecords(records, { partialStart: cursor.aligned === true ? undefined : String(from), includeSidechain }),
     cursor,
     hasEarlier: from > 0,
   }
@@ -199,6 +200,7 @@ export function createClaudeProvider(config) {
   const tasksCache = new Map()
   const goalWatches = new Map()
   const pathIndex = new Map()
+  const subagentStatsCache = new Map()
   const ownPids = new Set()
   const children = new Map()
   // Context capacity is only known from the CLI's own result report; guessing it misreads custom models.
@@ -752,6 +754,166 @@ export function createClaudeProvider(config) {
     })
   }
 
+  function readSubagentMeta(path) {
+    try {
+      const value = JSON.parse(readFileSync(path, 'utf8'))
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+    } catch {
+      return {}
+    }
+  }
+
+  function subagentStatsOf(path) {
+    let stat
+    try { stat = statSync(path) } catch { return undefined }
+    const key = `${stat.mtimeMs}:${stat.size}`
+    const cached = subagentStatsCache.get(path)
+    if (cached !== undefined && cached.key === key) return cached.stats
+    let records
+    let headRecords
+    try {
+      if (stat.size <= MAX_TRANSCRIPT_BYTES) {
+        records = parseLines(readFileSync(path, 'utf8'))
+        headRecords = records
+      } else {
+        records = tailRecords(path, MAX_TRANSCRIPT_BYTES).records
+        headRecords = parseLines(readRange(path, 0, 64 * 1024), { dropLast: true })
+      }
+    } catch {
+      return undefined
+    }
+    let tokens = 0
+    let startedAt
+    let lastTs
+    let firstPrompt = ''
+    for (const record of records) {
+      if (record.type !== 'assistant') continue
+      const usage = record.message?.usage
+      if (usage === undefined) continue
+      tokens += (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+    }
+    for (const record of headRecords) {
+      if (typeof record.timestamp === 'string') {
+        const time = Date.parse(record.timestamp)
+        if (Number.isFinite(time)) startedAt ??= time
+      }
+      if (firstPrompt === '' && record.type === 'user' && isClaudePrompt(record, true)) {
+        const text = userTextOf(record.message).trim()
+        if (text !== '') firstPrompt = text.split('\n')[0].slice(0, 80)
+      }
+    }
+    for (const record of records) if (typeof record.timestamp === 'string') {
+      const time = Date.parse(record.timestamp)
+      if (Number.isFinite(time)) lastTs = Math.max(lastTs ?? 0, time)
+    }
+    const stats = {
+      tokens,
+      startedAt: startedAt ?? stat.birthtimeMs ?? stat.mtimeMs,
+      updatedAt: Math.max(lastTs ?? 0, stat.mtimeMs),
+      mtimeMs: stat.mtimeMs,
+      firstPrompt,
+    }
+    subagentStatsCache.set(path, { key, stats })
+    return stats
+  }
+
+  function subagentFilesOf(dir) {
+    if (!existsSync(dir)) return new Map()
+    const files = new Map()
+    let names
+    try { names = readdirSync(dir) } catch { return files }
+    for (const name of names) {
+      if (!name.startsWith('agent-')) continue
+      if (name.endsWith('.jsonl')) {
+        const id = name.slice('agent-'.length, -'.jsonl'.length)
+        if (id === '' || id.includes('..')) continue
+        const entry = files.get(id) ?? {}
+        entry.path = join(dir, name)
+        files.set(id, entry)
+      } else if (name.endsWith('.meta.json')) {
+        const id = name.slice('agent-'.length, -'.meta.json'.length)
+        if (id === '' || id.includes('..')) continue
+        const entry = files.get(id) ?? {}
+        entry.metaPath = join(dir, name)
+        files.set(id, entry)
+      }
+    }
+    return files
+  }
+
+  function subagentDirOf(parentPath) {
+    return join(parentPath.slice(0, -'.jsonl'.length), 'subagents')
+  }
+
+  function subagentEntryOf(id, filesEntry, parentSessionId, parentTasks, liveParent, now) {
+    const meta = filesEntry.metaPath === undefined ? {} : readSubagentMeta(filesEntry.metaPath)
+    const stats = filesEntry.path === undefined ? undefined : subagentStatsOf(filesEntry.path)
+    const toolUseId = typeof meta.toolUseId === 'string' && meta.toolUseId !== '' ? meta.toolUseId : undefined
+    const task = toolUseId === undefined ? undefined : parentTasks.find(entry => entry.kind === 'agent' && (entry.toolUseId === toolUseId || entry.id === toolUseId))
+    const running = task?.status === 'running'
+      || (meta.finished !== true && task === undefined && liveParent && stats !== undefined && now - stats.mtimeMs < 10_000)
+    const activity = running ? 'running' : 'inactive'
+    const lastTurnCompleted = !running && (meta.finished === true || task?.status === 'completed')
+    const description = typeof meta.description === 'string' && meta.description.trim() !== '' ? meta.description.trim() : undefined
+    const metaName = typeof meta.name === 'string' && meta.name.trim() !== '' ? meta.name.trim() : undefined
+    const agentType = typeof meta.agentType === 'string' && meta.agentType.trim() !== '' ? meta.agentType.trim() : undefined
+    const label = description || stats?.firstPrompt || metaName || agentType || id
+    const startedAt = task?.startedAt ?? stats?.startedAt
+    const finishedAt = running ? undefined : (task?.finishedAt ?? stats?.updatedAt ?? stats?.mtimeMs)
+    return {
+      id,
+      parentId: typeof meta.parentAgentId === 'string' && meta.parentAgentId.trim() !== '' ? meta.parentAgentId.trim() : parentSessionId,
+      label,
+      ...(metaName !== undefined ? { name: metaName } : {}),
+      mode: 'one-shot',
+      activity,
+      lastTurnCompleted,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {}),
+      tokens: stats?.tokens ?? task?.tokens ?? 0,
+      ...(agentType !== undefined ? { agentType } : {}),
+      ...(typeof meta.model === 'string' && meta.model !== '' ? { model: meta.model } : {}),
+      ...(toolUseId !== undefined ? { toolUseId } : {}),
+    }
+  }
+
+  function subagentCatalogOf(parentSessionId) {
+    const parentPath = findPath(parentSessionId)
+    const files = subagentFilesOf(subagentDirOf(parentPath))
+    if (files.size === 0) return []
+    const parentTasks = tasksOf(parentSessionId)
+    const liveParent = entryFor(parentSessionId) !== undefined || liveSessions().has(parentSessionId)
+    const now = Date.now()
+    const all = []
+    for (const [id, filesEntry] of files) {
+      if (filesEntry.path === undefined) continue
+      all.push(subagentEntryOf(id, filesEntry, parentSessionId, parentTasks, liveParent, now))
+    }
+    const ids = new Set(all.map(entry => entry.id))
+    for (const entry of all) {
+      if (entry.parentId !== parentSessionId && !ids.has(entry.parentId)) entry.parentId = parentSessionId
+    }
+    const byParent = new Map()
+    for (const entry of all) {
+      const list = byParent.get(entry.parentId) ?? []
+      list.push(entry)
+      byParent.set(entry.parentId, list)
+    }
+    const out = []
+    const seen = new Set()
+    const visit = parentId => {
+      const children = (byParent.get(parentId) ?? []).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id))
+      for (const entry of children) {
+        if (seen.has(entry.id)) continue
+        seen.add(entry.id)
+        out.push(entry)
+        visit(entry.id)
+      }
+    }
+    visit(parentSessionId)
+    return out
+  }
+
   // MCP config is cwd/user/project scoped, not session specific: a query child
   // needs only the cwd, so it never resumes and never clashes with a live turn.
   async function withMcpChild(sessionId, cwd, fn) {
@@ -870,6 +1032,39 @@ export function createClaudeProvider(config) {
         usage: claudeUsageOf(tail.window.entries.map(entry => entry.record), configuredWindow ?? modelCapacity.get(summary.model)),
         cursor: tail.cursor,
         hasEarlier: tail.hasEarlier,
+      }
+    },
+
+    subagentCatalog(parentSessionId) {
+      return subagentCatalogOf(parentSessionId)
+    },
+
+    readSubagentTranscript(parentSessionId, childId, page) {
+      if (typeof childId !== 'string' || childId === '' || childId.includes('..')) throw new Error(`claude: unknown subagent ${childId}`)
+      const parentPath = findPath(parentSessionId)
+      const dir = subagentDirOf(parentPath)
+      const path = join(dir, `agent-${childId}.jsonl`)
+      if (!existsSync(path)) throw new Error(`claude: subagent ${childId} not found`)
+      if (page?.before !== undefined) return claudeOlderPage(path, page.before, true)
+      if (page?.from !== undefined) return claudeRefreshPage(path, page.from, true)
+      const stat = statSync(path)
+      const { head, tail, size } = headTail(path)
+      const summary = summarizeClaude({ path, id: childId, head, tail, size, mtimeMs: stat.mtimeMs, includeSidechain: true })
+      const subagents = subagentCatalogOf(parentSessionId)
+      const listed = subagents.find(entry => entry.id === childId)
+      const parentTasks = tasksOf(parentSessionId)
+      const liveParent = entryFor(parentSessionId) !== undefined || liveSessions().has(parentSessionId)
+      const subagent = listed ?? subagentEntryOf(childId, { path, metaPath: existsSync(join(dir, `agent-${childId}.meta.json`)) ? join(dir, `agent-${childId}.meta.json`) : undefined }, parentSessionId, parentTasks, liveParent, Date.now())
+      const tailPage = claudeTailPage(path, true)
+      const fullRecords = tailRecords(path, MAX_TRANSCRIPT_BYTES).records
+      return {
+        session: summary,
+        events: tailPage.events,
+        tasks: tasksFromRecords(fullRecords, { includeSidechain: true }),
+        usage: claudeUsageOf(tailPage.window.entries.map(entry => entry.record), configuredWindow ?? modelCapacity.get(summary.model), { includeSidechain: true }),
+        subagent,
+        cursor: tailPage.cursor,
+        hasEarlier: tailPage.hasEarlier,
       }
     },
 

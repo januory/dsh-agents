@@ -7,6 +7,8 @@ import { Transcript, TurnStatus } from './Transcript.jsx'
 import { EnvironmentSection, TasksPanel } from './Tasks.jsx'
 import { SessionPanelToggle } from './SessionPanelToggle.jsx'
 import { taskActivityStatus } from './labels.js'
+import { SubagentLineage, SubagentReadOnlyFrame, SubagentsPanel } from './Subagents.jsx'
+import { describeSubagent, subagentReadOnlyReason, subagentSubtree } from './subagents.js'
 import { RightSidebar } from './RightSidebar.jsx'
 import { SidebarExpandButton } from './SidebarExpandButton.jsx'
 import { isLive, workspaceOptions } from './controller.js'
@@ -36,7 +38,7 @@ function useStickToBottom(dep) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, open, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -47,16 +49,35 @@ export function ConversationPage(props) {
   const defaults = useAgentSettings(s => s.providers[source])
   const models = useAgentModels(s => s.byProvider[source])
   const session = transcript.session
+  const isChild = transcript.childId !== null && transcript.childId !== undefined
+  const rootId = transcript.rootId ?? session?.id ?? null
+  const subagents = transcript.subagents ?? []
+  const panelEntries = useMemo(
+    () => isChild ? subagentSubtree(transcript.childId, subagents) : subagents,
+    [isChild, transcript.childId, subagents],
+  )
+  const lineageEntries = useMemo(() => {
+    if (!isChild || transcript.child === null || transcript.child === undefined) return subagents
+    if (subagents.some(entry => entry.id === transcript.childId)) return subagents
+    return [...subagents, transcript.child]
+  }, [isChild, subagents, transcript.child, transcript.childId])
+  const currentChildEntry = isChild
+    ? (lineageEntries.find(entry => entry.id === transcript.childId) ?? transcript.child ?? { id: transcript.childId, mode: 'unknown', activity: 'inactive' })
+    : null
+  const catalog = useMemo(() => ({
+    state: transcript.subagentsError !== null ? 'error' : transcript.subagentsLoaded ? 'ready' : transcript.subagentsLoading ? 'loading' : 'idle',
+    error: transcript.subagentsError,
+  }), [transcript.subagentsError, transcript.subagentsLoaded, transcript.subagentsLoading])
   // Each session carries its own model and mode; an empty pick keeps the provider default.
   const chosen = useAgentView(s => s.launch[source]?.[session?.id ?? ''])
   const launch = { permissionMode: chosen?.permissionMode || defaults?.permissionMode || '', model: chosen?.model || defaults?.model || '', effort: chosen?.effort || defaults?.effort || '' }
   const provider = providers.find(p => p.id === source)
   const name = provider?.label ?? source
-  const isNew = session === null && !transcript.loading
+  const isNew = session === null && !transcript.loading && !isChild
   const busy = transcript.sending || (transcript.turn !== null && isLive(transcript.turn.status))
   const workspaces = useMemo(() => workspaceOptions(bucket), [bucket?.list, bucket?.workspaces])
   const last = transcript.events[transcript.events.length - 1]
-  const [scrollRef, stickRef] = useStickToBottom(`${transcript.key}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
+  const [scrollRef, stickRef] = useStickToBottom(`${transcript.key}:${transcript.childId ?? ''}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
   const [newCwd, setNewCwd] = useState('')
   const [atTail, setAtTail] = useState(true)
@@ -108,7 +129,7 @@ export function ConversationPage(props) {
   const goalSessionId = session?.id
   const refreshGoal = useCallback(() => {
     const version = ++goalVersion.current
-    if (goalSessionId === undefined) { setGoalState(null); return }
+    if (goalSessionId === undefined || isChild) { setGoalState(null); return }
     void goalGet(source, goalSessionId).then(answer => {
       if (version !== goalVersion.current) return
       if (answer?.ok !== true) return
@@ -118,7 +139,7 @@ export function ConversationPage(props) {
         return current !== null && current.objective === next.objective && current.status === next.status ? current : next
       })
     })
-  }, [goalGet, source, goalSessionId])
+  }, [goalGet, source, goalSessionId, isChild])
   useEffect(() => { refreshGoal() }, [refreshGoal])
   const turnStatus = transcript.turn?.status
   useEffect(() => {
@@ -138,17 +159,40 @@ export function ConversationPage(props) {
   const panelRef = useRef(null)
   const toggleRef = useRef(null)
   const tasks = transcript.tasks ?? []
+  const backgroundTasks = useMemo(() => tasks.filter(task => task.kind !== 'agent'), [tasks])
   const activeTasks = tasks.filter(task => {
     const status = taskActivityStatus(task)
     return status === 'running' || status === 'attention'
   })
-  const activeAgents = activeTasks.filter(task => task.kind === 'agent').length
-  const activeJobs = activeTasks.length - activeAgents
+  const activeAgentTasks = activeTasks.filter(task => task.kind === 'agent').length
+  const activeJobs = activeTasks.filter(task => task.kind !== 'agent').length
+  const runningSubagents = panelEntries.filter(entry => entry.activity === 'running').length
+  const activeAgents = Math.max(activeAgentTasks, runningSubagents)
   const sessionCwd = transcript.cwd || session?.cwd || undefined
   const panelCwd = sessionCwd ?? (isNew ? newCwd || undefined : undefined)
-  const hasPanel = tasks.length > 0 || panelCwd !== undefined
-  const blank = isNew && transcript.events.length === 0 && !transcript.sending && transcript.error === null
-  const sessionKey = `${source}:${session?.id ?? 'new'}`
+  const hasSubagentsPanel = panelEntries.length > 0
+  const hasPanel = hasSubagentsPanel || backgroundTasks.length > 0 || panelCwd !== undefined
+  const blank = !isChild && isNew && transcript.events.length === 0 && !transcript.sending && transcript.error === null
+  const sessionKey = `${source}:${transcript.rootId ?? session?.id ?? 'new'}`
+  const rootRow = rootId === null ? undefined : bucket?.list?.find(item => item.id === rootId)
+  const rootTitle = rootRow?.title || transcript.rootTitle || t('row.untitled')
+  const childTitle = isChild ? describeSubagent(currentChildEntry, t).primaryLabel : ''
+  const panelViewId = isChild ? transcript.childId : rootId
+  const refreshCatalog = useCallback(() => { void refreshSubagents() }, [refreshSubagents])
+  const openSubagentMain = useCallback(entry => {
+    setOverlay(null)
+    void Promise.resolve(openSubagent(source, entry))
+  }, [openSubagent, source])
+  const openSubagentAside = useCallback(entry => {
+    setOverlay(null)
+    sidebar.openKind(sessionKey, 'subagentchat', {
+      id: entry.id,
+      parentId: entry.parentId ?? rootId,
+      mode: entry.mode,
+      label: describeSubagent(entry, t).primaryLabel,
+    }, window.innerWidth)
+    sidebar.setExpanded(sessionKey, true, window.innerWidth)
+  }, [rootId, sessionKey, sidebar, t])
   const panelShown = hasPanel && overlay === sessionKey
   const togglePanel = () => setOverlay(current => current === sessionKey ? null : sessionKey)
   const openCompaction = boundaryId => {
@@ -178,7 +222,7 @@ export function ConversationPage(props) {
     observer.observe(conversation)
     observer.observe(seat)
     return () => observer.disconnect()
-  }, [blank, source, overlay, transcript.key])
+  }, [blank, source, overlay, transcript.key, transcript.childId])
 
   useEffect(() => {
     const onKey = event => {
@@ -281,10 +325,26 @@ export function ConversationPage(props) {
         <SourceIcon source={source} size={16} className={css.mark} />
         <div className={css.titleRow}>
           <div className={css.titleCluster}>
-            <div className={css.heading}>
-              <div className={css.title} title={title}>{title}</div>
-              {session?.live !== undefined && <Tag tone="warning" className={css.liveTag}>{t('row.elsewhere')}</Tag>}
-            </div>
+            {isChild ? (
+              <SubagentLineage
+                rootId={rootId}
+                rootTitle={rootTitle}
+                currentId={transcript.childId}
+                entries={lineageEntries}
+                catalog={catalog}
+                t={t}
+                openRoot={() => { open(source, rootId) }}
+                openChild={openSubagentMain}
+                openChildAside={openSubagentAside}
+                refresh={refreshCatalog}
+                displayTitle={childTitle}
+              />
+            ) : (
+              <div className={css.heading}>
+                <div className={css.title} title={title}>{title}</div>
+                {session?.live !== undefined && <Tag tone="warning" className={css.liveTag}>{t('row.elsewhere')}</Tag>}
+              </div>
+            )}
           </div>
           <div className={css.headerCorner}>
             {hasPanel && (
@@ -328,18 +388,31 @@ export function ConversationPage(props) {
                       : transcript.events.length === 0 && !transcript.hasEarlier ? (
                         <div className={css.hero}>
                           <SourceIcon source={source} size={28} />
-                          <div className={css.heroTitle}>{t('row.untitled')}</div>
+                          <div className={css.heroTitle}>{isChild ? childTitle : t('row.untitled')}</div>
                         </div>
                       ) : (
-                        <Transcript key={transcript.key} events={transcript.events} t={t} tasks={transcript.tasks ?? []} live={transcript.turn !== null && isLive(transcript.turn.status)} policy={transcriptPolicy} onAnswer={answer} onQuestion={answerQuestion} onChoice={text => send(source, { sessionId: session?.id, text, options: launch })} onOpenCompaction={openCompaction} older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, error: transcript.olderError }} onLoadOlder={requestEarlier} />
+                        <Transcript
+                          key={`${transcript.key}:${transcript.childId ?? ''}`}
+                          events={transcript.events}
+                          t={t}
+                          tasks={transcript.tasks ?? []}
+                          live={isChild ? transcript.child?.activity === 'running' : transcript.turn !== null && isLive(transcript.turn.status)}
+                          policy={transcriptPolicy}
+                          onAnswer={isChild ? undefined : answer}
+                          onQuestion={isChild ? undefined : answerQuestion}
+                          onChoice={isChild ? undefined : text => send(source, { sessionId: session?.id, text, options: launch })}
+                          onOpenCompaction={isChild ? undefined : openCompaction}
+                          older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, error: transcript.olderError }}
+                          onLoadOlder={requestEarlier}
+                        />
                       )}
-                  {transcript.turn !== null && transcript.turn.status !== 'done' && (
+                  {!isChild && transcript.turn !== null && transcript.turn.status !== 'done' && (
                     <div className={css.statusRow}><TurnStatus turn={transcript.turn} name={name} source={source} t={t} /></div>
                   )}
                 </div>
                 <div className={css.composerSeat} ref={seatRef}>
-                  {sendError !== undefined && !transcript.loading && <div className={css.sendError} role="alert">{sendError}</div>}
-                  {composer}
+                  {!isChild && sendError !== undefined && !transcript.loading && <div className={css.sendError} role="alert">{sendError}</div>}
+                  {isChild ? <SubagentReadOnlyFrame reason={subagentReadOnlyReason(currentChildEntry)} t={t} /> : composer}
                 </div>
                 {!atTail && (
                   <button
@@ -360,16 +433,49 @@ export function ConversationPage(props) {
             )}
           </div>
           {panelShown && (
-            <aside className={css.panel} id={panelId} ref={panelRef} aria-label={t('task.panelName')}>
+            <aside className={css.panel} id={panelId} ref={panelRef} aria-label={t('task.panelName')} data-session-panel="">
               <EnvironmentSection cwd={panelCwd} home={home} t={t} />
-              {tasks.length > 0 && <TasksPanel key={sessionKey} tasks={tasks} t={t} loadOutput={loadTaskOutput} stopTask={stopTask} />}
+              {hasSubagentsPanel && (
+                <SubagentsPanel
+                  key={`${sessionKey}:${transcript.childId ?? 'root'}:subagents`}
+                  entries={panelEntries}
+                  rootId={panelViewId}
+                  currentId={isChild ? undefined : transcript.childId}
+                  t={t}
+                  onOpen={openSubagentMain}
+                  onOpenAside={openSubagentAside}
+                />
+              )}
+              {backgroundTasks.length > 0 && (
+                <TasksPanel
+                  key={`${sessionKey}:${transcript.childId ?? 'root'}:tasks`}
+                  tasks={backgroundTasks}
+                  t={t}
+                  loadOutput={loadTaskOutput}
+                  stopTask={stopTask}
+                />
+              )}
             </aside>
           )}
         </div>
       </div>
       </div>
       <div className={css.rightbar}>
-        <RightSidebar sessionKey={sessionKey} useSidebar={useAgentSidebar} actions={sidebar} t={t} provider={source} sessionId={session?.id} cwd={transcript.cwd ?? session?.cwd} mcp={mcp} compactionSummary={compactionSummary} />
+        <RightSidebar
+          sessionKey={sessionKey}
+          useSidebar={useAgentSidebar}
+          actions={sidebar}
+          t={t}
+          provider={source}
+          sessionId={rootId ?? session?.id}
+          cwd={rootRow?.cwd ?? transcript.cwd ?? session?.cwd}
+          mcp={mcp}
+          compactionSummary={compactionSummary}
+          rootId={rootId}
+          subagents={lineageEntries}
+          loadSubagentTranscript={loadSubagentTranscript}
+          transcriptPolicy={transcriptPolicy}
+        />
       </div>
     </div>
   )

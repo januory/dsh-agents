@@ -49,6 +49,24 @@ function notificationXml({ taskId, toolUseId, status, summary, outputFile, resul
 }
 
 const pendingTasks = new Map()
+const subagentUsage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 20 }
+function sidechainRecord(agentId, r) {
+  return { sessionId, cwd, version: '0.0.0-fake', isSidechain: true, agentId, timestamp: new Date().toISOString(), ...r }
+}
+function writeSubagentFile(agentId, prompt, answer) {
+  const subDir = join(dir, sessionId, 'subagents')
+  mkdirSync(subDir, { recursive: true })
+  const lines = [
+    sidechainRecord(agentId, { type: 'user', uuid: randomUUID(), message: { role: 'user', content: prompt } }),
+    sidechainRecord(agentId, { type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', model, content: [{ type: 'text', text: answer }], usage: subagentUsage } }),
+  ]
+  writeFileSync(join(subDir, `agent-${agentId}.jsonl`), lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+}
+function writeSubagentMeta(agentId, meta) {
+  const subDir = join(dir, sessionId, 'subagents')
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(subDir, `agent-${agentId}.meta.json`), JSON.stringify({ agentType: 'Explore', model, ...meta }))
+}
 
 const mcpConfigFile = join(home, '.claude.json')
 const mcpLog = process.env.FAKE_MCP_LOG
@@ -95,9 +113,16 @@ function background(text) {
   result(agent ? 'AGENT_STARTED' : 'STARTED')
   setTimeout(() => out({ type: 'system', subtype: 'task_started', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, task_type: agent ? 'agent' : 'bash', is_backgrounded: true }), 100)
   setTimeout(() => out({ type: 'system', subtype: 'task_progress', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, usage: { total_tokens: agent ? 1234 : 0, tool_uses: agent ? 3 : 1, duration_ms: 300 }, last_tool_name: agent ? 'Glob' : 'Bash' }), 250)
+  if (agent) {
+    writeSubagentFile('ag1', 'count files', '3 files')
+    writeSubagentMeta('ag1', { description: 'list files', toolUseId: toolId, spawnDepth: 1, finished: false, launchedWithDefaults: true, isBuiltIn: true })
+    writeSubagentFile('ag1nested', 'nested check', 'nested ok')
+    writeSubagentMeta('ag1nested', { parentAgentId: 'ag1', description: 'nested check', toolUseId: 'toolu_nested_ag', spawnDepth: 2, finished: true })
+  }
   const timer = setTimeout(() => {
     pendingTasks.delete(taskId)
     writeFileSync(outputFile, agent ? '3 files\n' : 'BG_DONE\n')
+    if (agent) writeSubagentMeta('ag1', { description: 'list files', toolUseId: toolId, spawnDepth: 1, finished: true, launchedWithDefaults: true, isBuiltIn: true })
     const usage = agent ? { total_tokens: 1500, tool_uses: 4, duration_ms: 900 } : undefined
     const summary = agent ? 'Agent "list files" finished' : `Background command "${input.description}" completed (exit code 0)`
     const frame = { type: 'system', subtype: 'task_notification', task_id: taskId, tool_use_id: toolId, status: 'completed', summary, output_file: outputFile, ...(agent ? { result: { content: [{ type: 'text', text: '3 files' }] }, usage } : {}) }

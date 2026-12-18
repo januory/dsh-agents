@@ -82,6 +82,8 @@
  * @property {(sessionId: string) => Promise<{ goal: object | null }>} [getGoal]
  * @property {(sessionId: string) => Promise<{ cleared: boolean }>} [clearGoal]
  * @property {(sessionId: string) => object[] | Promise<object[]>} [tasks]
+ * @property {(sessionId: string) => Promise<SubagentEntry[]>} [subagentCatalog] - reachable descendant subagents in pre-order
+ * @property {(parentSessionId: string, childId: string, page?: { before?: TranscriptCursor, from?: TranscriptCursor }) => Promise<{ session: SessionSummary, events: TurnEvent[], tasks?: object[], usage?: object, subagent?: SubagentEntry, cursor?: TranscriptCursor, hasEarlier?: boolean }>} [readSubagentTranscript]
  * @property {() => string[]} [heldSessions] - session ids whose CLI process this plugin started and still holds
  * @property {(sessionId: string) => { closed: boolean } | Promise<{ closed: boolean }>} [closeSession]
  * @property {(sessionId: string, cwd: string) => Promise<{ servers: McpServer[] }>} [mcpStatus]
@@ -89,6 +91,23 @@
  * @property {(sessionId: string, cwd: string, name: string, enabled: boolean) => Promise<unknown>} [mcpToggle]
  * @property {(sessionId: string, cwd: string, name: string, cfg: object, scope: string) => Promise<unknown>} [mcpAdd]
  * @property {(sessionId: string, cwd: string, name: string, scope: string) => Promise<unknown>} [mcpRemove]
+ */
+
+/**
+ * @typedef {object} SubagentEntry
+ * @property {string} id
+ * @property {string} parentId
+ * @property {string} label
+ * @property {string} [name]
+ * @property {'one-shot'|'continuable'|'unknown'} mode
+ * @property {'running'|'inactive'} activity
+ * @property {boolean} [lastTurnCompleted]
+ * @property {number} [startedAt]
+ * @property {number} [finishedAt]
+ * @property {number} [tokens]
+ * @property {string} [agentType]
+ * @property {string} [model]
+ * @property {string} [cwd]
  */
 
 /**

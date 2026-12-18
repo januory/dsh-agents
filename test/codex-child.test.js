@@ -166,3 +166,65 @@ test('a missing codex command is reported, not thrown', async () => {
     provider.dispose()
   }
 })
+
+test('codex subagent catalog and transcript follow descendant threads', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'SUBAGENT' })
+    const live = await s.provider.subagentCatalog(s.turns.poll(turnId, 0).sessionId ?? (await waitStatus(s.turns, turnId, ['running', 'done'])).sessionId)
+    const done = await waitStatus(s.turns, turnId, ['done'])
+    const sessionId = done.sessionId
+    const catalog = await s.provider.subagentCatalog(sessionId)
+    assert.deepEqual(catalog.map(entry => entry.id), [catalog[0].id, catalog[1].id])
+    assert.match(catalog[0].id, /^child-/)
+    assert.match(catalog[1].id, /^nested-/)
+    const child = catalog[0]
+    const nested = catalog[1]
+    assert.equal(child.parentId, sessionId)
+    assert.equal(child.label, 'inspect repo')
+    assert.equal(child.name, undefined)
+    assert.equal(child.mode, 'unknown')
+    assert.equal(child.activity, 'inactive')
+    assert.equal(child.lastTurnCompleted, true)
+    assert.equal(child.tokens, 0)
+    assert.equal(child.model, 'fake-codex')
+    assert.equal(child.cwd, s.cwd)
+    assert.ok(child.startedAt > 0)
+    assert.ok(child.finishedAt >= child.startedAt)
+    assert.equal(nested.parentId, child.id)
+    assert.equal(nested.label, 'nested task')
+    assert.equal(nested.name, 'scout')
+    assert.equal(nested.mode, 'one-shot')
+    assert.equal(nested.activity, 'inactive')
+    assert.equal(nested.lastTurnCompleted, true)
+    assert.equal(nested.agentType, 'Explore')
+    assert.equal(nested.model, 'fake-codex')
+    assert.equal(nested.cwd, s.cwd)
+    const listed = s.requests().filter(request => request.method === 'thread/list' && request.params.ancestorThreadId === sessionId)
+    assert.ok(listed.length > 0)
+    assert.ok(listed.at(-1).params.sourceKinds.includes('subAgent'))
+    if (live.length > 0) {
+      assert.equal(live[0].activity, 'running')
+      assert.equal(live[0].lastTurnCompleted, false)
+      assert.equal(live[1].activity, 'inactive')
+    }
+
+    const transcript = await s.provider.readSubagentTranscript(sessionId, child.id)
+    assert.equal(transcript.session.id, child.id)
+    assert.deepEqual(transcript.events.filter(event => event.type === 'user' || event.type === 'assistant').map(event => [event.type, event.text]), [['user', 'inspect repo'], ['assistant', 'child done']])
+    assert.equal(transcript.subagent.id, child.id)
+    assert.equal(transcript.subagent.parentId, sessionId)
+    assert.equal(transcript.subagent.label, 'inspect repo')
+    assert.equal(transcript.subagent.mode, 'unknown')
+    assert.equal(transcript.subagent.activity, 'inactive')
+    const nestedTranscript = await s.provider.readSubagentTranscript(sessionId, nested.id)
+    assert.deepEqual(nestedTranscript.events.filter(event => event.type === 'user' || event.type === 'assistant').map(event => event.text), ['nested task', 'nested done'])
+    assert.equal(nestedTranscript.subagent.name, 'scout')
+    assert.equal(nestedTranscript.subagent.mode, 'one-shot')
+    assert.equal(nestedTranscript.subagent.parentId, child.id)
+    const paged = await s.provider.readSubagentTranscript(sessionId, child.id, { before: { offset: 1, aligned: true } })
+    assert.deepEqual(paged, { events: [], cursor: null, hasEarlier: false })
+  } finally {
+    await s.cleanup()
+  }
+})

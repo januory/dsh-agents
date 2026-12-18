@@ -113,7 +113,7 @@ function compareActive(left, right) {
   return compareByLatest(left, right)
 }
 
-function TaskStatusIcon({ status, size = 14 }) {
+export function TaskStatusIcon({ status, size = 14 }) {
   if (status === 'running') return <StateDot state="ongoing" size={size} />
   if (status === 'attention') {
     return (

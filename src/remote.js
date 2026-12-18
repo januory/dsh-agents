@@ -42,6 +42,8 @@ export const INVOCATIONS = [
   invocation('transcript', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('page', { optional: true })]),
   invocation('compactionSummary', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('boundaryId')]),
   invocation('tasks', [jsonParameter('provider'), jsonParameter('sessionId')]),
+  invocation('subagents', [jsonParameter('provider'), jsonParameter('sessionId')]),
+  invocation('subagentTranscript', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('childId'), jsonParameter('page', { optional: true })]),
   invocation('taskOutput', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('taskId')]),
   invocation('stopTask', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('taskId')]),
   invocation('closeSession', [jsonParameter('provider'), jsonParameter('sessionId')]),

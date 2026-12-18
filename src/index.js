@@ -197,6 +197,38 @@ export function apply(ctx, config) {
         return failure(error)
       }
     },
+    async subagents(providerId, sessionId) {
+      try {
+        const provider = registry.get(providerId)
+        const entries = provider.subagentCatalog === undefined ? [] : await provider.subagentCatalog(sessionId)
+        return { ok: true, entries }
+      } catch (error) {
+        return failure(error)
+      }
+    },
+    async subagentTranscript(providerId, parentSessionId, childId, page) {
+      try {
+        const provider = registry.get(providerId)
+        if (provider.readSubagentTranscript === undefined) throw new Error(`agent-cli: ${providerId} has no subagent transcript`)
+        if (page !== undefined && page !== null) {
+          const result = await provider.readSubagentTranscript(parentSessionId, childId, page)
+          return { ok: true, events: result.events, cursor: result.cursor ?? null, hasEarlier: result.hasEarlier === true }
+        }
+        const result = await provider.readSubagentTranscript(parentSessionId, childId)
+        return {
+          ok: true,
+          session: result.session,
+          events: result.events,
+          tasks: result.tasks ?? [],
+          usage: result.usage ?? null,
+          subagent: result.subagent ?? null,
+          cursor: result.cursor ?? null,
+          hasEarlier: result.hasEarlier === true,
+        }
+      } catch (error) {
+        return failure(error)
+      }
+    },
     async tasks(providerId, sessionId) {
       try {
         const provider = registry.get(providerId)

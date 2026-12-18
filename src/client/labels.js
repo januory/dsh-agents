@@ -1,5 +1,7 @@
-import { relativeTime } from '@deepseek-ai/dsh-client-ui-primitives'
+import { formatTaskDuration, formatTaskRelative, relativeTime } from './task-labels.js'
 import { ZH } from './locales.js'
+
+export { formatTaskDuration, formatTaskRelative } from './task-labels.js'
 
 export function markdownLabels(t) {
   return { code: { copyLabel: t('markdown.copy'), copiedLabel: t('markdown.copied') }, footnotes: t('markdown.footnotes') }
@@ -96,29 +98,6 @@ export function taskActivityStatus(task) {
   return 'inactive'
 }
 
-export function formatTaskDuration(ms, t) {
-  const totalSeconds = Math.floor(Math.max(0, ms) / 1000)
-  const seconds = totalSeconds % 60
-  const totalMinutes = Math.floor(totalSeconds / 60)
-  const minutes = totalMinutes % 60
-  const totalHours = Math.floor(totalMinutes / 60)
-  const hours = totalHours % 24
-  const days = Math.floor(totalHours / 24)
-  if (days > 0) return t('task.duration.days', { days, hours })
-  if (totalHours > 0) return t('task.duration.hours', { hours: totalHours, minutes })
-  if (totalMinutes > 0) return t('task.duration.minutes', { minutes: totalMinutes, seconds })
-  return t('task.duration.seconds', { seconds })
-}
-
-export function formatTaskRelative(at, now, t) {
-  const { unit, n } = relativeTime(at, now)
-  if (unit === 'now') return t('task.relative.now')
-  if (unit === 'minutes') return t('task.relative.minutes', { n })
-  if (unit === 'hours') return t('task.relative.hours', { n })
-  if (unit === 'days') return t('task.relative.days', { n })
-  if (unit === 'months') return t('task.relative.months', { n })
-  return t('task.relative.years', { n })
-}
 
 export function taskRowTime(task, now, t) {
   const status = taskActivityStatus(task)

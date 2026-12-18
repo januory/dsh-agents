@@ -65,8 +65,8 @@ function isCommandPlumbing(text) {
 }
 
 // Claude flags synthetic companions (image-source notes, caveats, reminders) isMeta; nobody typed them.
-function isHumanUser(record) {
-  if (record.type !== 'user' || record.isSidechain === true || record.isMeta === true) return false
+function isHumanUser(record, includeSidechain = false) {
+  if (record.type !== 'user' || (!includeSidechain && record.isSidechain === true) || record.isMeta === true) return false
   const content = record.message?.content
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
   if (isCommandPlumbing(text)) return false
@@ -75,8 +75,8 @@ function isHumanUser(record) {
 }
 
 // A record that opens a turn: the human prompt, not CLI plumbing or a model-facing replay.
-export function isClaudePrompt(record) {
-  if (record.type !== 'user' || record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true) return false
+export function isClaudePrompt(record, includeSidechain = false) {
+  if (record.type !== 'user' || (!includeSidechain && record.isSidechain === true) || record.isMeta === true || record.isCompactSummary === true) return false
   const content = record.message?.content
   if (typeof content !== 'string' && !Array.isArray(content)) return false
   const text = typeof content === 'string' ? content : userTextOf(record.message)
@@ -90,10 +90,10 @@ export function isClaudePrompt(record) {
  * assistant record carries one content block; tool results arrive as user
  * records and merge into the tool item by tool_use id.
  * @param {object[]} records
- * @param {{ partialStart?: string | boolean, partialEnd?: boolean }} [options] - a page cut mid-turn at its start and/or end
+ * @param {{ partialStart?: string | boolean, partialEnd?: boolean, includeSidechain?: boolean }} [options] - a page cut mid-turn at its start and/or end
  * @returns {import('../registry.js').TurnEvent[]}
  */
-export function parseClaudeRecords(records, { partialStart, partialEnd = false } = {}) {
+export function parseClaudeRecords(records, { partialStart, partialEnd = false, includeSidechain = false } = {}) {
   const events = []
   const index = new Map()
   const put = item => {
@@ -154,7 +154,7 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false }
     })
   }
   for (const record of records) {
-    if (record.isSidechain === true) continue
+    if (!includeSidechain && record.isSidechain === true) continue
     const time = ts(record.timestamp)
     if (record.type === 'user') {
       // The compaction summary is prompt material the CLI writes back for the model,
@@ -165,7 +165,7 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false }
         const text = typeof content === 'string' ? content : userTextOf(record.message)
         // Slash-command plumbing records; the compact boundary row carries the visible outcome.
         if (isCommandPlumbing(text)) continue
-        if (isClaudePrompt(record)) {
+        if (isClaudePrompt(record, includeSidechain)) {
           const { images, invalid } = base64Images(content)
           openTurn(time, record.uuid)
           put({
@@ -236,10 +236,10 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false }
 /**
  * Session summary from the head and tail of a transcript file. Title records
  * are rewritten after every turn, so the last one in the tail is current.
- * @param {{ path: string, id: string, head: object[], tail: object[], size: number, mtimeMs: number, customTitle?: string, live?: object }} input
+ * @param {{ path: string, id: string, head: object[], tail: object[], size: number, mtimeMs: number, customTitle?: string, live?: object, includeSidechain?: boolean }} input
  * @returns {import('../registry.js').SessionSummary}
  */
-export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTitle, live }) {
+export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTitle, live, includeSidechain = false }) {
   const all = [...head, ...tail]
   let cwd, gitBranch, model, createdAt, lastTs, firstUser = ''
   let aiTitle = ''
@@ -255,11 +255,11 @@ export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTit
     }
     if (record.type === 'ai-title' && typeof record.aiTitle === 'string') aiTitle = record.aiTitle
     if (record.type === 'custom-title' && typeof record.customTitle === 'string') fileTitle = record.customTitle
-    if (record.type === 'assistant' && record.isSidechain !== true) {
+    if (record.type === 'assistant' && (includeSidechain || record.isSidechain !== true)) {
       messages += 1
       if (typeof record.message?.model === 'string') model = record.message.model
     }
-    if (isHumanUser(record)) {
+    if (isHumanUser(record, includeSidechain)) {
       messages += 1
       if (firstUser === '') firstUser = userTextOf(record.message).trim()
     }
@@ -338,12 +338,13 @@ function applyNotification(tasks, notification, at) {
  * Background tasks and subagents reconstructed from a transcript: the launch
  * tool call opens a task, its result or a queued task notification settles it.
  * @param {object[]} records
+ * @param {{ includeSidechain?: boolean }} [options]
  * @returns {object[]}
  */
-export function tasksFromRecords(records) {
+export function tasksFromRecords(records, { includeSidechain = false } = {}) {
   const tasks = new Map()
   for (const record of records) {
-    if (record.isSidechain === true) continue
+    if (!includeSidechain && record.isSidechain === true) continue
     const time = ts(record.timestamp)
     if (record.type === 'assistant') {
       for (const block of record.message?.content ?? []) {
@@ -416,9 +417,10 @@ export function claudeContextTokens(usage) {
  * unless a compaction boundary comes after it.
  * @param {object[]} records
  * @param {number|undefined} capacity
+ * @param {{ includeSidechain?: boolean }} [options]
  * @returns {{inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, contextTokens: number, capacity: number|null, turns: number, steps: number}}
  */
-export function claudeUsageOf(records, capacity) {
+export function claudeUsageOf(records, capacity, { includeSidechain = false } = {}) {
   let inputTokens = 0
   let outputTokens = 0
   let cacheReadTokens = 0
@@ -427,7 +429,7 @@ export function claudeUsageOf(records, capacity) {
   let turns = 0
   let steps = 0
   for (const record of records) {
-    if (record.isSidechain === true) continue
+    if (!includeSidechain && record.isSidechain === true) continue
     if (record.type === 'user' && record.isMeta !== true) {
       const content = record.message?.content
       if (typeof content === 'string' || (Array.isArray(content) && content.some(block => block.type === 'text'))) turns += 1

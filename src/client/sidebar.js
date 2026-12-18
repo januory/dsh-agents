@@ -10,6 +10,7 @@ export const TAB_TYPES = [
   { kind: 'mcp', titleKey: 'sidebar.tab.mcp', icon: 'mcp', descriptionKey: 'mcp.guideDescription' },
   // Reached from a compaction row, so the Start page never offers it.
   { kind: 'compaction', titleKey: 'sidebar.tab.compaction', icon: 'compact', entry: false },
+  { kind: 'subagentchat', titleKey: 'subagent.sidebar.chat', icon: 'agent', entry: false },
 ]
 
 export function clampWidth(px, viewport) {
@@ -34,7 +35,16 @@ export function sanitizeSession(value) {
   const tabs = Array.isArray(value.tabs)
     ? value.tabs
       .filter(t => t !== null && typeof t === 'object' && typeof t.id === 'string' && typeof t.kind === 'string')
-      .map(t => ({ id: t.id, kind: t.kind, ...(typeof t.data?.id === 'string' && t.data.id !== '' ? { data: { id: t.data.id } } : {}) }))
+      .map(t => {
+        if (typeof t.data?.id !== 'string' || t.data.id === '') return { id: t.id, kind: t.kind }
+        const data = { id: t.data.id }
+        if (t.kind === 'subagentchat') {
+          if (typeof t.data.parentId === 'string' && t.data.parentId !== '') data.parentId = t.data.parentId
+          if (t.data.mode === 'one-shot' || t.data.mode === 'continuable' || t.data.mode === 'unknown') data.mode = t.data.mode
+          if (typeof t.data.label === 'string' && t.data.label !== '') data.label = t.data.label
+        }
+        return { id: t.id, kind: t.kind, data }
+      })
     : []
   if (tabs.length === 0) return undefined
   return {

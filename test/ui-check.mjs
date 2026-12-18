@@ -72,11 +72,11 @@ const pickWorkspace = async label => {
 }
 // The floating panel dismisses on outside presses like dsh's, so reopen it after clicking elsewhere.
 const ensurePanel = async () => {
-  if (await page.locator('[data-tasks-panel]').count() > 0) return
+  if (await page.locator('[data-session-panel]').count() > 0) return
   const toggle = page.locator('[data-session-panel-toggle]')
   await toggle.waitFor({ timeout: 15_000 })
   await toggle.click()
-  await page.locator('[data-tasks-panel]').waitFor({ timeout: 5000 })
+  await page.locator('[data-session-panel]').waitFor({ timeout: 5000 })
 }
 
 let productTitle = ''
@@ -1074,7 +1074,7 @@ if (!skipTurns) await step('subagent-chips', async () => {
   const send = page.locator('button[aria-label="Send"], button[aria-label="发送"]')
   const chip = page.locator('[data-task-chips] [data-task-chip]')
   const agentPanel = page.locator('[class*="dag-agentPanel"]')
-  const panel = page.locator('[data-tasks-panel]')
+  const subagentRow = page.locator('[data-subagents-panel] [data-subagent-row]').filter({ hasText: /count probe files|sleep 20/ })
   await page.locator('[data-slot="sidebar.session.action"] button[aria-label="新建会话"], [data-slot="sidebar.session.action"] button[aria-label="New session"]').first().click()
   await page.waitForTimeout(600)
   await page.locator('button[aria-label="选择工作区"], button[aria-label="Choose workspace"]').click()
@@ -1085,36 +1085,95 @@ if (!skipTurns) await step('subagent-chips', async () => {
   await send.click()
   const allowButtons = page.locator('[class*="dag-approval"][role="alertdialog"]').getByRole('button', { name: /^(Allow|允许)$/ })
   let sawChip = false
-  let chipShot = false
   const t0 = Date.now()
   while (Date.now() - t0 < 150_000) {
     if (await allowButtons.count().catch(() => 0)) await allowButtons.last().click().catch(() => {})
-    const present = await chip.count().catch(() => 0)
-    if (present) {
-      sawChip = true
-      const chipText = await chip.first().textContent().catch(() => '')
-      if (!/子代理|agents/.test(chipText)) throw new Error(`subagent chip not a compact subagent chip: ${chipText}`)
-      if (!chipShot) {
-        await chip.first().click().catch(() => {})
-        if (await agentPanel.count().catch(() => 0)) {
-          const detail = await agentPanel.textContent().catch(() => '')
-          if (/Explore/.test(detail) && /tok|tokens|工具|tool/.test(detail)) { await shot('ui-06l-subagent-chip'); chipShot = true }
-        }
-        await page.keyboard.press('Escape').catch(() => {})
-      }
-    } else if (sawChip) break
+    if (await chip.count().catch(() => 0)) { sawChip = true; break }
     await page.waitForTimeout(1000)
   }
   if (!sawChip) throw new Error('subagent chip never shown while running')
+  const chipText = await chip.first().textContent().catch(() => '')
+  if (!/子代理|agents/.test(chipText)) throw new Error(`subagent chip not a compact subagent chip: ${chipText}`)
+  let chipShot = false
+  await chip.first().click().catch(() => {})
+  if (await agentPanel.count().catch(() => 0)) {
+    const detail = await agentPanel.textContent().catch(() => '')
+    if (/Explore/.test(detail) && /tok|tokens|工具|tool/.test(detail)) { await shot('ui-06l-subagent-chip'); chipShot = true }
+  }
+  await page.keyboard.press('Escape').catch(() => {})
   if (!chipShot) throw new Error('expanded background-task panel never showed the Explore type and counters')
+
   await ensurePanel()
-  const agentRow = panel.locator('[data-task-row][data-activity-status="done"]').filter({ hasText: 'count probe files' })
-  await agentRow.first().waitFor({ timeout: 30_000 })
-  const agentTime = await agentRow.first().locator('[data-activity-time]').textContent()
+  await subagentRow.first().waitFor({ timeout: 20_000 })
+  const liveStatus = await subagentRow.first().getAttribute('data-activity-status')
+  if (liveStatus !== 'running') throw new Error(`subagent panel row not running while the chip is shown: ${liveStatus}`)
+  await subagentRow.first().hover()
+  const hover = page.locator('[data-subagent-details]').first()
+  await hover.waitFor({ timeout: 5000 })
+  const hoverText = await hover.textContent()
+  if (!/一次性|one-shot/.test(hoverText ?? '')) throw new Error(`subagent hover card missing its mode: ${hoverText}`)
+  await shot('ui-06l2-subagent-panel')
+  await page.mouse.move(4, 4)
+
+  const t1 = Date.now()
+  let settled = false
+  while (Date.now() - t1 < 120_000) {
+    if (await allowButtons.count().catch(() => 0)) await allowButtons.last().click().catch(() => {})
+    settled = await page.evaluate(() => {
+      const panel = document.querySelector('[data-subagents-panel]')
+      if (panel === null) return false
+      return [...panel.querySelectorAll('[data-subagent-row]')].some(row => /count probe files|sleep 20/.test(row.textContent ?? '') && row.getAttribute('data-activity-status') === 'done')
+    })
+    if (settled) break
+    await page.waitForTimeout(1000)
+  }
+  if (!settled) throw new Error('subagent panel row never settled as done')
+  const agentTime = await subagentRow.first().locator('[data-activity-time]').textContent()
   if (agentTime === null || agentTime.trim() === '') throw new Error('settled subagent row lost its time')
-  await agentRow.first().locator('button').first().click()
-  await page.waitForFunction(() => /\d/.test(document.querySelector('[data-tasks-panel] pre')?.textContent ?? ''), null, { timeout: 15_000 })
   await shot('ui-06m-subagent-settled')
+
+  await subagentRow.first().locator('button').first().click()
+  await page.locator('[data-subagent-lineage-root]').waitFor({ timeout: 15_000 })
+  await page.locator('[data-subagent-readonly]').waitFor({ timeout: 15_000 })
+  await page.waitForFunction(() => /sleep 20|number of files|count probe files/.test(document.querySelector('[class*="dag-transcript"]')?.textContent ?? ''), null, { timeout: 30_000 })
+  const childReadOnly = await page.locator('[data-subagent-readonly]').first().textContent()
+  if (!/一次性子智能体记录|One-shot subagent record/.test(childReadOnly ?? '')) throw new Error(`child composer read-only copy mismatch: ${childReadOnly}`)
+  const trigger = page.locator('[data-subagent-lineage-root] [data-subagent-switcher]').first()
+  await trigger.waitFor({ timeout: 5000 })
+  await shot('ui-06m1-subagent-child')
+  await trigger.click()
+  const menu = page.locator('[data-subagent-panel]')
+  await menu.waitFor({ timeout: 5000 })
+  await page.locator('[data-subagent-tree-row]').first().waitFor({ timeout: 5000 })
+  const currentTreeRow = page.locator('[data-subagent-tree-row][aria-current="true"]')
+  await currentTreeRow.waitFor({ timeout: 5000 })
+  if (await currentTreeRow.locator('[data-subagent-current]').count() !== 1) throw new Error('current subagent tree row missing its check')
+  await page.keyboard.press('ArrowDown')
+  if (await page.evaluate(() => document.activeElement?.getAttribute('role') !== 'treeitem')) throw new Error('ArrowDown did not focus a subagent tree row')
+  await shot('ui-06m2-subagent-switcher')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('[data-subagent-panel]') === null, null, { timeout: 5000 })
+  if (!await page.evaluate(() => document.activeElement?.hasAttribute('data-subagent-switcher'))) throw new Error('Escape did not return focus to the switcher')
+
+  await page.locator('[data-subagent-lineage-root] button').first().click()
+  await page.locator('[class*="dag-textarea"]').first().waitFor({ timeout: 15_000 })
+  await page.waitForFunction(() => /AGENT_STARTED/.test(document.querySelector('[class*="dag-transcript"]')?.textContent ?? ''), null, { timeout: 30_000 })
+  await ensurePanel()
+  await subagentRow.first().waitFor({ timeout: 15_000 })
+  await subagentRow.first().hover()
+  await subagentRow.first().locator('[data-subagent-open-aside]').click()
+  await page.locator('[data-dag-sidebar-right][data-sidebar-right-open]').waitFor({ timeout: 5000 })
+  const chat = page.locator('[data-subagent-chat]')
+  await chat.waitFor({ timeout: 15_000 })
+  await page.waitForFunction(() => /sleep 20|number of files|count probe files/.test(document.querySelector('[data-subagent-chat]')?.textContent ?? ''), null, { timeout: 30_000 })
+  await chat.locator('[data-subagent-readonly]').waitFor({ timeout: 5000 })
+  const tab = page.locator('[data-sidebar-right-tab]').filter({ hasText: /count probe files|sleep 20/ })
+  if (await tab.count() !== 1) throw new Error('subagent sidebar tab title does not follow the child label')
+  await shot('ui-06m3-subagent-sidebar')
+  await page.locator('[data-sidebar-right-tab][aria-selected="true"] button').click()
+  await page.locator('[data-sidebar-guide]').waitFor({ timeout: 5000 })
+  await page.locator('[data-sidebar-right-toggle]').click()
+  await page.waitForFunction(() => document.querySelector('[data-dag-sidebar-right][data-sidebar-right-open]') === null, null, { timeout: 5000 })
 })
 
 if (!skipTurns) await step('live-switch', async () => {

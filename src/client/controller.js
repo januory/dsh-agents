@@ -65,6 +65,15 @@ export class AgentCliController {
       tasks: [],
       usage: null,
       tailing: false,
+      rootId: null,
+      rootTitle: null,
+      childId: null,
+      child: null,
+      subagents: [],
+      subagentsLoaded: false,
+      subagentsLoading: false,
+      subagentsError: null,
+      seq: 0,
     })
     this.settings = createSnapshotStore({ providers: {}, loaded: false, error: null })
     this.sidebar = createSidebarStore()
@@ -75,6 +84,7 @@ export class AgentCliController {
     this.taskTimer = undefined
     this.tailTimer = undefined
     this.taskPolling = false
+    this.subagentsPolling = false
     this.pollSeq = 0
     this.pollRetries = 0
     this.polling = false
@@ -220,9 +230,15 @@ export class AgentCliController {
     })
     if (answer.ok) {
       this.transcript.update(d => {
-        if (d.provider !== provider || d.session === null) return
-        const row = answer.sessions.find(item => item.id === d.session.id)
-        if (row !== undefined) d.session = { ...d.session, ...row }
+        if (d.provider !== provider) return
+        if (d.session !== null) {
+          const row = answer.sessions.find(item => item.id === d.session.id)
+          if (row !== undefined) d.session = { ...d.session, ...row }
+        }
+        if (d.rootId !== null && d.rootId !== undefined) {
+          const rootRow = answer.sessions.find(item => item.id === d.rootId)
+          if (rootRow !== undefined) d.rootTitle = rootRow.title
+        }
       })
     }
     void this.refreshActive(provider)
@@ -256,7 +272,7 @@ export class AgentCliController {
       this.#ensureTaskWatch()
       const selected = this.view.getSnapshot().selected[source] ?? null
       const current = this.transcript.getSnapshot()
-      if (current.provider !== source || current.key !== transcriptKey(source, selected ?? '')) void this.open(source, selected)
+      if (current.provider !== source || current.key !== transcriptKey(source, selected ?? '') || current.childId !== null) void this.open(source, selected)
     }
     this.sourceChanged(source)
   }
@@ -279,13 +295,19 @@ export class AgentCliController {
 
   async loadEarlier() {
     const state = this.transcript.getSnapshot()
-    if (state.provider === null || state.session?.id === undefined || state.olderLoading) return
+    if (state.provider === null || state.olderLoading) return
+    if (state.childId === null ? state.session?.id === undefined : state.rootId === undefined || state.rootId === null) return
     if (!state.hasEarlier || state.cursor === null) return
     const key = state.key
+    const childId = state.childId
+    const seq = state.seq
     const cursor = state.cursor
     this.transcript.update(d => { d.olderLoading = true; d.olderError = null })
-    const answer = await this.call('transcript', state.provider, state.session.id, { before: cursor })
-    if (this.disposed || this.transcript.getSnapshot().key !== key) return
+    const answer = childId === null
+      ? await this.call('transcript', state.provider, state.session.id, { before: cursor })
+      : await this.call('subagentTranscript', state.provider, state.rootId, childId, { before: cursor })
+    const snap = this.transcript.getSnapshot()
+    if (this.disposed || snap.key !== key || snap.childId !== childId || snap.seq !== seq) return
     if (!answer.ok) {
       this.transcript.update(d => { d.olderLoading = false; d.olderError = answer.error ?? 'error' })
       return
@@ -314,6 +336,8 @@ export class AgentCliController {
     this.view.update(d => { d.selected[provider] = sessionId ?? undefined })
     if (sessionId === null || sessionId === undefined) {
       this.#stopPolling()
+      this.#stopTail()
+      const seq = this.transcript.getSnapshot().seq + 1
       this.transcript.set({
         key: transcriptKey(provider, ''),
         provider,
@@ -329,11 +353,21 @@ export class AgentCliController {
         newNonce,
         tasks: [],
         usage: null,
+        rootId: null,
+        rootTitle: null,
+        childId: null,
+        child: null,
+        subagents: [],
+        subagentsLoaded: false,
+        subagentsLoading: false,
+        subagentsError: null,
+        seq,
       })
       this.#ensureTaskWatch()
       return
     }
     const key = transcriptKey(provider, sessionId)
+    const seq = this.transcript.getSnapshot().seq + 1
     void this.markRead(provider, sessionId)
     this.#stopPolling()
     this.#stopTail()
@@ -352,10 +386,20 @@ export class AgentCliController {
       newNonce,
       tasks: [],
       usage: null,
+      rootId: sessionId,
+      rootTitle: null,
+      childId: null,
+      child: null,
+      subagents: [],
+      subagentsLoaded: false,
+      subagentsLoading: false,
+      subagentsError: null,
+      seq,
     })
     this.#ensureTaskWatch()
+    void this.#loadSubagents(provider, sessionId)
     const answer = await this.call('transcript', provider, sessionId, undefined)
-    if (this.disposed || this.transcript.getSnapshot().key !== key) return
+    if (this.disposed || this.transcript.getSnapshot().key !== key || this.transcript.getSnapshot().seq !== seq) return
     if (!answer.ok) {
       // A persisted selection can outlive its session file (deleted/renamed);
       // fall back to the blank view instead of stranding the reader on an error.
@@ -376,6 +420,15 @@ export class AgentCliController {
           newNonce,
           tasks: [],
           usage: null,
+          rootId: null,
+          rootTitle: null,
+          childId: null,
+          child: null,
+          subagents: [],
+          subagentsLoaded: false,
+          subagentsLoading: false,
+          subagentsError: null,
+          seq: seq + 1,
         })
         return
       }
@@ -390,6 +443,7 @@ export class AgentCliController {
     this.transcript.update(d => {
       d.loading = false
       d.session = answer.session
+      d.rootTitle = answer.session?.title ?? ''
       d.events = events
       d.index = Object.fromEntries(events.map((event, i) => [event.id, i]))
       d.tasks = Array.isArray(answer.tasks) ? answer.tasks : []
@@ -405,6 +459,107 @@ export class AgentCliController {
     this.#seedLaunch(provider, sessionId, answer.options ?? {})
     if (active?.turnId !== undefined) this.#attach(active.turnId, fromSeq, active.startedAt)
     this.#ensureTaskWatch()
+  }
+
+  async openSubagent(provider, entry) {
+    const state = this.transcript.getSnapshot()
+    const rootId = state.provider === provider ? (state.rootId ?? state.session?.id ?? this.view.getSnapshot().selected[provider]) : this.view.getSnapshot().selected[provider]
+    const childId = typeof entry === 'string' ? entry : entry?.id
+    if (rootId === undefined || rootId === null || typeof childId !== 'string' || childId === '') return { ok: false, error: 'no-session' }
+    const known = typeof entry === 'object' && entry !== null ? entry : state.subagents.find(candidate => candidate.id === childId)
+    const key = transcriptKey(provider, rootId)
+    const seq = state.seq + 1
+    this.#stopPolling()
+    this.#stopTail()
+    this.transcript.update(d => ({
+      ...d,
+      key,
+      provider,
+      rootId,
+      childId,
+      child: known ?? { id: childId, parentId: rootId, label: childId, mode: 'unknown', activity: 'inactive' },
+      session: null,
+      events: [],
+      index: {},
+      loading: true,
+      error: null,
+      turn: null,
+      sending: false,
+      ...EMPTY_HISTORY,
+      cwd: null,
+      tasks: [],
+      usage: null,
+      seq,
+    }))
+    this.#ensureTaskWatch()
+    void this.#loadSubagents(provider, rootId)
+    const answer = await this.call('subagentTranscript', provider, rootId, childId, undefined)
+    const snap = this.transcript.getSnapshot()
+    if (this.disposed || snap.key !== key || snap.childId !== childId || snap.seq !== seq) return answer
+    if (!answer.ok) {
+      this.transcript.update(d => {
+        d.loading = false
+        d.error = answer.error
+      })
+      return answer
+    }
+    this.transcript.update(d => {
+      d.loading = false
+      d.session = answer.session
+      if (answer.subagent !== undefined && answer.subagent !== null) d.child = { ...(d.child ?? {}), ...answer.subagent }
+      d.events = Array.isArray(answer.events) ? answer.events : []
+      d.index = Object.fromEntries(d.events.map((event, i) => [event.id, i]))
+      d.tasks = Array.isArray(answer.tasks) ? answer.tasks : []
+      d.usage = answer.usage ?? null
+      d.cursor = answer.cursor ?? null
+      d.tailCursor = answer.cursor ?? null
+      d.olderCount = 0
+      d.hasEarlier = answer.hasEarlier === true
+      d.historyPartial = answer.hasEarlier === true
+      d.olderLoading = false
+      d.olderError = null
+    })
+    this.#ensureTaskWatch()
+    return answer
+  }
+
+  async loadSubagentTranscript(provider, parentSessionId, childId, page) {
+    if (parentSessionId === undefined || parentSessionId === null || typeof childId !== 'string' || childId === '') return { ok: false, error: 'no-session' }
+    return this.call('subagentTranscript', provider, parentSessionId, childId, page)
+  }
+
+  async refreshSubagents() {
+    const state = this.transcript.getSnapshot()
+    if (state.provider === null || state.rootId === undefined) return { ok: false, error: 'no-session' }
+    return this.#loadSubagents(state.provider, state.rootId)
+  }
+
+  async #loadSubagents(provider, rootId) {
+    if (this.subagentsPolling || this.disposed) return { ok: false, error: 'busy' }
+    this.subagentsPolling = true
+    this.transcript.update(d => {
+      if (d.provider === provider && d.rootId === rootId) d.subagentsLoading = true
+    })
+    try {
+      const answer = await this.call('subagents', provider, rootId)
+      if (this.disposed) return answer
+      this.transcript.update(d => {
+        if (d.provider !== provider || d.rootId !== rootId) return
+        d.subagentsLoading = false
+        d.subagentsLoaded = true
+        if (answer.ok) {
+          d.subagents = Array.isArray(answer.entries) ? answer.entries : []
+          d.subagentsError = null
+          if (d.childId !== null) {
+            const entry = d.subagents.find(candidate => candidate.id === d.childId)
+            if (entry !== undefined) d.child = { ...(d.child ?? {}), ...entry }
+          }
+        } else d.subagentsError = answer.error ?? 'error'
+      })
+      return answer
+    } finally {
+      this.subagentsPolling = false
+    }
   }
 
   /**
@@ -617,7 +772,9 @@ export class AgentCliController {
         }
       })
       this.transcript.update(d => {
-        if (d.session?.id === sessionId && d.provider === provider) d.session.title = title
+        if (d.provider !== provider) return
+        if (d.session?.id === sessionId) d.session.title = title
+        if (d.rootId === sessionId) d.rootTitle = title
       })
     }
     return answer
@@ -652,6 +809,10 @@ export class AgentCliController {
     this.transcript.update(d => {
       d.key = transcriptKey(provider, sessionId)
       d.provider = provider
+      d.rootId = sessionId
+      d.rootTitle = d.session?.title ?? ''
+      d.childId = null
+      d.child = null
       d.session = { ...(d.session ?? {}), provider, id: sessionId, cwd: cwd ?? d.session?.cwd, title: d.session?.title ?? '' }
     })
     // The blank view has no session to file a choice under, so what the first turn
@@ -752,7 +913,7 @@ export class AgentCliController {
 
   async #refreshUsage() {
     const state = this.transcript.getSnapshot()
-    if (state.provider === null || state.session?.id === undefined) return
+    if (state.provider === null || state.session?.id === undefined || state.childId !== null) return
     const key = state.key
     const answer = await this.call('transcript', state.provider, state.session.id, undefined)
     if (this.disposed || this.transcript.getSnapshot().key !== key || !answer.ok) return
@@ -764,12 +925,23 @@ export class AgentCliController {
   async refreshTasks() {
     const state = this.transcript.getSnapshot()
     const provider = state.provider
-    const sessionId = state.session?.id
-    if (provider === null || sessionId === undefined || this.disposed || this.taskPolling) return
+    const rootId = state.rootId
+    if (provider === null || rootId === undefined || rootId === null || this.disposed || this.taskPolling) return
     this.taskPolling = true
     try {
+      if (state.childId !== null) {
+        await this.#loadSubagents(provider, rootId)
+        await this.#refreshChildEvents()
+        return
+      }
+      const sessionId = state.session?.id
+      if (sessionId === undefined) {
+        await this.#loadSubagents(provider, rootId)
+        return
+      }
       const answer = await this.call('tasks', provider, sessionId)
-      if (this.disposed || this.transcript.getSnapshot().session?.id !== sessionId) return
+      const snap = this.transcript.getSnapshot()
+      if (this.disposed || snap.session?.id !== sessionId || snap.childId !== null || snap.rootId !== rootId) return
       if (answer.ok && Array.isArray(answer.tasks)) {
         this.transcript.update(d => { d.tasks = answer.tasks })
         // A background shell writes its result to the transcript only when it
@@ -781,10 +953,68 @@ export class AgentCliController {
           void this.#refreshTranscriptEvents()
         }
       }
+      await this.#loadSubagents(provider, rootId)
     } finally {
       this.taskPolling = false
+      this.#ensureTaskWatch()
     }
-    this.#ensureTaskWatch()
+  }
+
+  async #refreshChildEvents() {
+    const state = this.transcript.getSnapshot()
+    if (state.provider === null || state.rootId === undefined || state.rootId === null || state.childId === null) return
+    const key = state.key
+    const rootId = state.rootId
+    const childId = state.childId
+    const seq = state.seq
+    const from = state.tailCursor ?? null
+    const answer = from === null
+      ? await this.call('subagentTranscript', state.provider, rootId, childId, undefined)
+      : await this.call('subagentTranscript', state.provider, rootId, childId, { from })
+    if (this.disposed) return
+    const snap = this.transcript.getSnapshot()
+    if (snap.key !== key || snap.rootId !== rootId || snap.childId !== childId || snap.seq !== seq || !answer.ok) return
+    if (from !== null) {
+      if (!Array.isArray(answer.events)) return
+      this.transcript.update(d => {
+        const sameRegion = d.tailCursor !== null
+          && d.tailCursor.offset === from.offset && d.tailCursor.aligned === from.aligned
+          && answer.cursor !== null && answer.cursor !== undefined
+          && answer.cursor.offset === from.offset && answer.cursor.aligned === from.aligned
+        if (sameRegion) {
+          const merged = mergePageEvents(d.events.slice(0, d.olderCount), answer.events)
+          d.events = merged.events
+          d.index = Object.fromEntries(merged.events.map((event, at) => [event.id, at]))
+          return
+        }
+        d.events = answer.events
+        d.index = Object.fromEntries(answer.events.map((event, at) => [event.id, at]))
+        d.olderCount = 0
+        d.cursor = answer.cursor ?? null
+        d.tailCursor = answer.cursor ?? null
+        d.hasEarlier = answer.hasEarlier === true
+        d.historyPartial = d.historyPartial || answer.hasEarlier === true
+        d.olderLoading = false
+        d.olderError = null
+      })
+      return
+    }
+    if (!Array.isArray(answer.events)) return
+    this.transcript.update(d => {
+      d.events = answer.events
+      d.index = Object.fromEntries(answer.events.map((event, at) => [event.id, at]))
+      if (answer.session !== undefined && answer.session !== null) d.session = answer.session
+      if (answer.subagent !== undefined && answer.subagent !== null) d.child = { ...(d.child ?? {}), ...answer.subagent }
+      if (Array.isArray(answer.tasks)) d.tasks = answer.tasks
+      if (answer.usage !== undefined) d.usage = answer.usage ?? d.usage
+      d.cursor = answer.cursor ?? null
+      d.tailCursor = answer.cursor ?? null
+      d.olderCount = 0
+      d.hasEarlier = answer.hasEarlier === true
+      d.historyPartial = d.historyPartial || answer.hasEarlier === true
+      d.olderLoading = false
+      d.olderError = null
+    })
   }
 
   async #refreshTranscriptEvents(reads = 0, quiet = 0) {
@@ -794,11 +1024,14 @@ export class AgentCliController {
     // would duplicate them under different ids. Only refresh once it settled.
     if (state.turn !== null && isLive(state.turn.status)) { this.#stopTail(); return }
     const key = state.key
+    const seq = state.seq
+    const childId = state.childId
     const from = state.tailCursor ?? null
     const answer = from === null
       ? await this.call('transcript', state.provider, state.session.id, undefined)
       : await this.call('transcript', state.provider, state.session.id, { from })
-    if (this.disposed || this.transcript.getSnapshot().key !== key || !answer.ok) return
+    const snap = this.transcript.getSnapshot()
+    if (this.disposed || snap.key !== key || snap.seq !== seq || snap.childId !== childId || !answer.ok) return
     const current = this.transcript.getSnapshot()
     const previousTail = from === null ? current.events.length : Math.max(0, current.events.length - current.olderCount)
     const grew = answer.events.length !== previousTail
@@ -853,7 +1086,7 @@ export class AgentCliController {
     // Keep watching while a foreign session is open: an external session has no
     // plugin-driven turn, so a subagent/background shell started after opening
     // would otherwise never be discovered (the chip never appears).
-    const wanted = state.session?.id !== undefined
+    const wanted = state.provider !== null && state.provider !== 'dsh' && ((state.rootId !== undefined && state.rootId !== null) || state.session?.id !== undefined)
     if (wanted && this.taskTimer === undefined) {
       this.taskTimer = setInterval(() => {
         if (document.visibilityState === 'visible') void this.refreshTasks()

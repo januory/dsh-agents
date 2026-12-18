@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -327,6 +327,72 @@ test('a killed shell settles from its output exit marker without a notification'
     const settled = await waitTask(s.provider, sessionId, 'toolu_slow', 'killed')
     assert.equal(settled.status, 'killed')
     assert.ok(settled.finishedAt >= running.startedAt)
+  } finally {
+    await s.cleanup()
+  }
+})
+
+test('claude subagent catalog and transcript expose nested sidechain records', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'AGENT' })
+    const { sessionId } = await waitStatus(s.turns, turnId, ['done'])
+    const live = s.provider.subagentCatalog(sessionId)
+    assert.deepEqual(live.map(entry => entry.id), ['ag1', 'ag1nested'])
+    assert.equal(live[0].activity, 'running')
+    assert.equal(live[0].lastTurnCompleted, false)
+    assert.equal(live[1].activity, 'inactive')
+    assert.equal(live[1].lastTurnCompleted, true)
+    await waitTask(s.provider, sessionId, 'toolu_ag', 'completed', 5000, task => task.tokens === 1500)
+    const catalog = s.provider.subagentCatalog(sessionId)
+    assert.deepEqual(catalog.map(entry => entry.id), ['ag1', 'ag1nested'])
+    const first = catalog[0]
+    assert.equal(first.parentId, sessionId)
+    assert.equal(first.label, 'list files')
+    assert.equal(first.mode, 'one-shot')
+    assert.equal(first.activity, 'inactive')
+    assert.equal(first.lastTurnCompleted, true)
+    assert.equal(first.tokens, 135)
+    assert.equal(first.agentType, 'Explore')
+    assert.equal(first.model, 'fake-model')
+    assert.ok(first.startedAt > 0)
+    assert.ok(first.finishedAt >= first.startedAt)
+    const nested = catalog[1]
+    assert.equal(nested.parentId, 'ag1')
+    assert.equal(nested.label, 'nested check')
+    assert.equal(nested.mode, 'one-shot')
+    assert.equal(nested.activity, 'inactive')
+    assert.equal(nested.lastTurnCompleted, true)
+
+    const transcript = await s.provider.readSubagentTranscript(sessionId, 'ag1')
+    assert.equal(transcript.session.id, 'ag1')
+    assert.equal(transcript.session.title, 'count files')
+    assert.deepEqual(transcript.events.filter(event => event.type === 'user' || event.type === 'assistant').map(event => [event.type, event.text]), [['user', 'count files'], ['assistant', '3 files']])
+    assert.equal(transcript.usage.contextTokens, 135)
+    assert.equal(transcript.usage.capacity, 200_000)
+    assert.equal(transcript.subagent.id, 'ag1')
+    assert.equal(transcript.subagent.label, 'list files')
+    assert.equal(transcript.subagent.parentId, sessionId)
+    assert.equal(transcript.hasEarlier, false)
+    assert.throws(() => s.provider.readSubagentTranscript(sessionId, '../ag1'), /unknown subagent/)
+    assert.throws(() => s.provider.readSubagentTranscript(sessionId, 'missing'), /not found/)
+
+    const parent = await s.provider.readTranscript(sessionId)
+    const file = join(parent.session.path.slice(0, -'.jsonl'.length), 'subagents', 'agent-ag1.jsonl')
+    const record = r => JSON.stringify({ sessionId, cwd: s.cwd, version: '0.0.0-fake', isSidechain: true, agentId: 'ag1', timestamp: new Date().toISOString(), ...r })
+    const filler = (prefix, count) => Array.from({ length: count }, (_, index) => record({ type: 'progress', uuid: `${prefix}-${index}`, data: 'x'.repeat(100_000) })).join('\n') + '\n'
+    appendFileSync(file, filler('fill-a', 30))
+    appendFileSync(file, record({ type: 'user', uuid: 'second-user', message: { role: 'user', content: 'second prompt' } }) + '\n')
+    appendFileSync(file, record({ type: 'assistant', uuid: 'second-assistant', message: { role: 'assistant', model: 'fake-model', content: [{ type: 'text', text: 'second answer' }] } }) + '\n')
+    appendFileSync(file, filler('fill-b', 15))
+    const tail = await s.provider.readSubagentTranscript(sessionId, 'ag1')
+    assert.equal(tail.hasEarlier, true)
+    assert.ok(tail.events.some(event => event.type === 'user' && event.text === 'second prompt'))
+    assert.ok(!tail.events.some(event => event.type === 'assistant' && event.text === '3 files'))
+    const older = await s.provider.readSubagentTranscript(sessionId, 'ag1', { before: tail.cursor })
+    assert.ok(older.events.some(event => event.type === 'assistant' && event.text === '3 files'))
+    const refresh = await s.provider.readSubagentTranscript(sessionId, 'ag1', { from: tail.cursor })
+    assert.ok(Array.isArray(refresh.events))
   } finally {
     await s.cleanup()
   }

@@ -32,6 +32,7 @@ const LIST_MAX_PAGES = 10
 const ITEMS_PAGE = 500
 const ITEMS_MAX_PAGES = 8
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer']
+const ALL_SOURCE_KINDS = [...SOURCE_KINDS, 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown']
 
 // Codex's TUI owns its slash commands; the app-server transport never parses
 // them. Keep the full client-side catalog so every command is answered.
@@ -139,6 +140,7 @@ export function createCodexProvider(config) {
   const turnIds = new Map()
   const threadUsage = new Map()
   const threadTasks = new Map()
+  const threadEvidence = new Map()
   const processItems = new Map()
   const ownThreads = new Set()
 
@@ -253,11 +255,11 @@ export function createCodexProvider(config) {
     return router.askQuestion(params)
   }
 
-  async function listAllThreads(rpc) {
+  async function listAllThreads(rpc, extra = {}) {
     const threads = []
     let cursor
     for (let page = 0; page < LIST_MAX_PAGES; page++) {
-      const response = await rpc.request('thread/list', { limit: LIST_PAGE, sortKey: 'recency_at', sortDirection: 'desc', sourceKinds: SOURCE_KINDS, archived: false, ...(cursor === undefined ? {} : { cursor }) })
+      const response = await rpc.request('thread/list', { limit: LIST_PAGE, sortKey: 'recency_at', sortDirection: 'desc', sourceKinds: SOURCE_KINDS, archived: false, ...extra, ...(cursor === undefined ? {} : { cursor }) })
       threads.push(...(response.data ?? []))
       if (!response.nextCursor) break
       cursor = response.nextCursor
@@ -297,6 +299,113 @@ export function createCodexProvider(config) {
       contextTokens: last?.totalTokens ?? 0,
       capacity: report?.modelContextWindow ?? null,
     }
+  }
+
+  function recordEvidence(items) {
+    for (const item of items) {
+      if (item === null || typeof item !== 'object') continue
+      const at = Number.isFinite(item.completedAtMs) ? item.completedAtMs : Number.isFinite(item.startedAtMs) ? item.startedAtMs : undefined
+      if (item.type === 'subAgentActivity') {
+        const id = item.agentThreadId
+        if (typeof id !== 'string' || id === '') continue
+        const status = item.kind === 'completed' ? 'completed' : item.kind === 'interrupted' ? 'interrupted' : item.kind === 'started' || item.kind === 'interacted' ? 'running' : undefined
+        if (status !== undefined) threadEvidence.set(id, { status, ...(at === undefined ? {} : { at }) })
+      } else if (item.type === 'collabAgentToolCall') {
+        const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []
+        const states = item.agentsStates !== null && typeof item.agentsStates === 'object' ? item.agentsStates : {}
+        for (const id of receivers) {
+          if (typeof id !== 'string' || id === '') continue
+          const raw = states[id]?.status ?? (receivers.length === 1 ? item.status : undefined)
+          if (raw === undefined) continue
+          const status = raw === 'completed' ? 'completed'
+            : raw === 'failed' || raw === 'errored' || raw === 'declined' ? 'failed'
+              : raw === 'interrupted' || raw === 'shutdown' ? 'interrupted'
+                : 'running'
+          threadEvidence.set(id, { status, ...(at === undefined ? {} : { at }) })
+        }
+      }
+    }
+  }
+
+  async function descendantThreads(rpc, parentId) {
+    try {
+      return await listAllThreads(rpc, { ancestorThreadId: parentId, sourceKinds: ALL_SOURCE_KINDS })
+    } catch (error) {
+      if (!/not supported|unknown|invalid|unexpected|-32601/i.test(messageOf(error))) throw error
+    }
+    const out = []
+    const seen = new Set([parentId])
+    let frontier = [parentId]
+    for (let depth = 0; depth < 8 && frontier.length > 0; depth += 1) {
+      const next = []
+      for (const id of frontier) {
+        for (const thread of await listAllThreads(rpc, { parentThreadId: id, sourceKinds: ALL_SOURCE_KINDS })) {
+          if (seen.has(thread.id)) continue
+          seen.add(thread.id)
+          out.push(thread)
+          next.push(thread.id)
+        }
+      }
+      frontier = next
+    }
+    return out
+  }
+
+  function firstLineOf(text) {
+    if (typeof text !== 'string') return ''
+    return text.split('\n')[0].trim().slice(0, 80)
+  }
+
+  function subagentEntryOf(thread, parentId) {
+    const evidence = threadEvidence.get(thread.id)
+    const active = thread.status?.type === 'active'
+    const running = active || (thread.status === undefined && evidence?.status === 'running')
+    const fallbackDone = thread.status?.type === 'idle' || thread.status?.type === 'notLoaded'
+    const lastTurnCompleted = !running && (evidence === undefined ? fallbackDone : evidence.status === 'completed')
+    const used = threadUsage.get(thread.id) ?? diskUsage(thread.id)
+    const tokens = used === undefined ? 0 : (used.inputTokens ?? 0) + (used.outputTokens ?? 0) + (used.cacheReadTokens ?? 0) + (used.cacheWriteTokens ?? 0)
+    const nickname = typeof thread.agentNickname === 'string' && thread.agentNickname.trim() !== '' ? thread.agentNickname.trim() : undefined
+    const role = typeof thread.agentRole === 'string' && thread.agentRole.trim() !== '' ? thread.agentRole.trim() : undefined
+    const threadName = typeof thread.name === 'string' && thread.name.trim() !== '' ? thread.name.trim() : undefined
+    const label = threadName || firstLineOf(thread.preview) || nickname || role || thread.id
+    const name = nickname || role
+    const mode = thread.canAcceptDirectInput === false ? 'one-shot' : thread.canAcceptDirectInput === true ? 'continuable' : 'unknown'
+    const createdAt = typeof thread.createdAt === 'number' && thread.createdAt > 0 ? thread.createdAt * 1000 : undefined
+    const updatedAt = typeof thread.updatedAt === 'number' && thread.updatedAt > 0 ? thread.updatedAt * 1000 : createdAt
+    const finishedAt = running ? undefined : (evidence?.at ?? updatedAt)
+    return {
+      id: thread.id,
+      parentId: thread.parentThreadId ?? parentId,
+      label,
+      ...(name !== undefined ? { name } : {}),
+      mode,
+      activity: running ? 'running' : 'inactive',
+      lastTurnCompleted,
+      ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {}),
+      tokens,
+      ...(role !== undefined ? { agentType: role } : {}),
+      ...(typeof thread.model === 'string' && thread.model !== '' ? { model: thread.model } : {}),
+      ...(typeof thread.cwd === 'string' && thread.cwd !== '' ? { cwd: thread.cwd } : {}),
+    }
+  }
+
+  async function loadThread(rpc, id) {
+    const { thread } = await rpc.request('thread/read', { threadId: id })
+    const turns = await readTurns(rpc, id)
+    const base = (thread.createdAt ?? 0) * 1000
+    const events = []
+    const entries = []
+    for (const turn of turns) {
+      entries.push(...(turn.items ?? []))
+      events.push(...codexTurnToEvents(turn, base))
+    }
+    recordEvidence(entries)
+    const counted = threadUsage.get(id) ?? diskUsage(id)
+    const usage = counted === undefined ? null : { ...counted, turns: entries.filter(item => item.type === 'userMessage').length, steps: entries.filter(item => item.type === 'agentMessage').length }
+    const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(entries))
+    threadTasks.set(id, tasks)
+    return { thread, events, usage, tasks }
   }
 
   async function ensureLoaded(rpc, threadId) {
@@ -445,25 +554,51 @@ export function createCodexProvider(config) {
     async readTranscript(id, page) {
       if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
       const rpc = await ensure()
-      const { thread } = await rpc.request('thread/read', { threadId: id })
-      const turns = await readTurns(rpc, id)
-      const base = (thread.createdAt ?? 0) * 1000
-      const events = []
-      const entries = []
-      for (const turn of turns) {
-        entries.push(...(turn.items ?? []))
-        events.push(...codexTurnToEvents(turn, base))
-      }
-      const counted = threadUsage.get(id) ?? diskUsage(id)
-      const usage = counted === undefined ? null : { ...counted, turns: entries.filter(item => item.type === 'userMessage').length, steps: entries.filter(item => item.type === 'agentMessage').length }
-      const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(entries))
-      threadTasks.set(id, tasks)
+      const { thread, events, usage, tasks } = await loadThread(rpc, id)
       return { session: summary(thread), events, usage, tasks }
+    },
+
+    async subagentCatalog(parentSessionId) {
+      const rpc = await ensure()
+      const threads = await descendantThreads(rpc, parentSessionId)
+      const byId = new Map(threads.filter(thread => thread.id !== parentSessionId).map(thread => [thread.id, thread]))
+      const byParent = new Map()
+      for (const thread of byId.values()) {
+        const parent = typeof thread.parentThreadId === 'string' && (thread.parentThreadId === parentSessionId || byId.has(thread.parentThreadId)) ? thread.parentThreadId : parentSessionId
+        const list = byParent.get(parent) ?? []
+        list.push(thread)
+        byParent.set(parent, list)
+      }
+      const out = []
+      const seen = new Set()
+      const visit = parentId => {
+        const children = (byParent.get(parentId) ?? []).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id))
+        for (const thread of children) {
+          if (seen.has(thread.id)) continue
+          seen.add(thread.id)
+          const entry = subagentEntryOf(thread, parentId)
+          if (entry.parentId !== parentSessionId && !byId.has(entry.parentId)) entry.parentId = parentId
+          if (entry.parentId === entry.id) entry.parentId = parentId
+          out.push(entry)
+          visit(thread.id)
+        }
+      }
+      visit(parentSessionId)
+      return out
+    },
+
+    async readSubagentTranscript(parentSessionId, childId, page) {
+      if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
+      const rpc = await ensure()
+      const { thread, events, usage, tasks } = await loadThread(rpc, childId)
+      return { session: summary(thread), events, usage, tasks, subagent: subagentEntryOf(thread, parentSessionId) }
     },
 
     async tasks(id) {
       const rpc = await ensure()
-      const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(await readItems(rpc, id)))
+      const items = await readItems(rpc, id)
+      recordEvidence(items)
+      const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(items))
       threadTasks.set(id, tasks)
       return tasks
     },
@@ -509,6 +644,7 @@ export function createCodexProvider(config) {
             }
             if (done && !Number.isFinite(stored.completedAtMs)) stored.completedAtMs = ts
             rawItems.set(item.id, stored)
+            if (item.type !== 'commandExecution') recordEvidence([stored])
           } else {
             rawItems.set(item.id, item)
           }
@@ -728,6 +864,7 @@ export function createCodexProvider(config) {
       ownThreads.delete(sessionId)
       threadTasks.delete(sessionId)
       threadUsage.delete(sessionId)
+      threadEvidence.delete(sessionId)
       return { deleted: true }
     },
 
