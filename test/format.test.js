@@ -42,6 +42,7 @@ test('claude local-command output renders from its system record, not the plumbi
   assert.deepEqual(items.map(e => e.type), ['assistant'])
   assert.equal(items[0].id, 'out')
   assert.equal(items[0].text, 'Session renamed to: x')
+  assert.equal(items[0].localCommand, true)
 })
 
 test('claude keeps a user prompt that merely quotes a command tag', () => {

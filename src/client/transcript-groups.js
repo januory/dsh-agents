@@ -358,7 +358,7 @@ function buildTurn(raw, key, policy, deferred) {
   let finalId
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
-    if (event.type === 'assistant' && event.done !== false) { finalId = event.id; break }
+    if (event.type === 'assistant' && event.done !== false && event.localCommand !== true) { finalId = event.id; break }
   }
   const flush = groupClosed => {
     if (group === null) return
@@ -377,6 +377,10 @@ function buildTurn(raw, key, policy, deferred) {
       case 'assistant':
         evidence = true
         flush(true)
+        if (event.localCommand === true) {
+          entries.push({ kind: 'local', key: `local:${event.id}`, event, foldable: false })
+          continue
+        }
         entries.push({ kind: 'reply', key: `reply:${event.id}`, event, final: event.id === finalId, foldable: false })
         continue
       case 'error':

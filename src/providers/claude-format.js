@@ -226,10 +226,7 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false }
     }
     if (record.type === 'system' && record.subtype === 'local_command' && String(record.content ?? '').includes('<local-command-stdout>')) {
       const text = String(record.content).replace(/<\/?local-command-stdout>/g, '').trim()
-      if (text !== '') {
-        markContent(time)
-        put({ id: record.uuid, type: 'assistant', ts: time, text, done: true })
-      }
+      if (text !== '') put({ id: record.uuid, type: 'assistant', ts: time, text, done: true, localCommand: true })
     }
   }
   if (!partialEnd) closeTurn(lastContentTs)
@@ -608,10 +605,11 @@ export class ClaudeLive {
 
   #assistant(frame, time) {
     const blocks = Array.isArray(frame.message?.content) ? frame.message.content : []
+    const localCommand = frame.local_command_source !== undefined || frame.local_command_run !== undefined
     for (const block of blocks) {
       if (block.type === 'text') {
         const pending = this.#takePending('assistant')
-        this.#emit({ id: pending?.id ?? frame.uuid, type: 'assistant', ts: time, text: block.text ?? '', done: true })
+        this.#emit({ id: pending?.id ?? frame.uuid, type: 'assistant', ts: time, text: block.text ?? '', done: true, ...(localCommand ? { localCommand: true } : {}) })
       } else if (block.type === 'thinking') {
         const pending = this.#takePending('thinking')
         this.#emit({ id: pending?.id ?? frame.uuid, type: 'thinking', ts: time, text: block.thinking ?? '', done: true })

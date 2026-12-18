@@ -66,6 +66,26 @@ test('folded replies keep every reply visible, final-only folds earlier replies 
   assert.deepEqual(final.entries.map(entry => entry.foldable), [false, true, true, true, false])
 })
 
+test('local-command output stays visible and never replaces the final reply', () => {
+  const { turns } = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    tool('c1', 1200, 'Bash', { command: 'ls' }),
+    assistant('a1', 1500, 'real answer'),
+    { id: 'local1', type: 'assistant', ts: 1600, text: 'Session renamed to: x', done: true, localCommand: true },
+    tool('c2', 1700, 'Bash', { command: 'ls' }),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed', 'completion', 'final') })
+  const turn = turns[0]
+  assert.deepEqual(turn.entries.map(entry => [entry.kind, entry.foldable, entry.final]), [
+    ['input', false, undefined],
+    ['process', true, undefined],
+    ['reply', false, true],
+    ['local', false, undefined],
+    ['process', false, undefined],
+  ])
+})
+
 test('process rows after the final answer stay outside the whole-turn fold', () => {
   const { turns } = buildTranscript([
     start('t1', 1000),
