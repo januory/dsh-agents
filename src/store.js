@@ -16,7 +16,7 @@ export function statePath() {
   return join(harnessHome(), STORE_DIR, 'state.json')
 }
 
-const EMPTY = { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} }
+const EMPTY = { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} }
 
 function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -31,6 +31,7 @@ export function readState(path = statePath()) {
     sessions: record(root.sessions),
     workspaces: record(root.workspaces),
     workspaceOrder: record(root.workspaceOrder),
+    workspaceNames: record(root.workspaceNames),
     capacity: record(root.capacity),
   }
 }
@@ -57,14 +58,13 @@ export function overlayKey(provider, sessionId) {
 }
 
 /**
- * Plugin-owned title/hidden/unread overlay. The CLI's own files are never edited.
+ * Plugin-owned unread overlay; native titles and archive state stay untouched.
  * @param {import('./registry.js').SessionSummary} summary
  * @param {object} state
  */
 export function applyOverlay(summary, state) {
   const overlay = record(state.sessions[overlayKey(summary.provider, summary.id)])
-  const title = typeof overlay.title === 'string' && overlay.title !== '' ? overlay.title : summary.title
-  return { ...summary, title, hidden: overlay.hidden === true, renamed: typeof overlay.title === 'string' && overlay.title !== '', unread: overlay.unread === true }
+  return { ...summary, unread: overlay.unread === true }
 }
 
 /**
@@ -100,6 +100,18 @@ export function providerWorkspaces(state, provider) {
     if (path === '' || seen.has(path)) continue
     seen.add(path)
     out.push({ path, addedAt: typeof entry.addedAt === 'number' ? entry.addedAt : 0 })
+  }
+  return out
+}
+
+/** Display names chosen for workspace directories, keyed by absolute path. */
+export function providerWorkspaceNames(state, provider) {
+  const value = record(state.workspaceNames[provider])
+  const out = {}
+  for (const [path, name] of Object.entries(value)) {
+    if (path === '' || typeof name !== 'string') continue
+    const trimmed = name.trim()
+    if (trimmed !== '') out[path] = trimmed
   }
   return out
 }

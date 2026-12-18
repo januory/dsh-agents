@@ -106,6 +106,38 @@ test('thread commands, catalogs and account calls reach the app server', async (
   }
 })
 
+test('listSessions includes archived threads and unarchive restores them', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.dir, text: 'hello' })
+    const done = await waitDone(s.turns, turnId)
+    const id = done.sessionId
+    assert.equal((await s.provider.listSessions()).find(row => row.id === id).archived, false)
+    await s.provider.archiveThread(id)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === id).archived, true)
+    assert.ok(s.requests().some(request => request.method === 'thread/list' && request.params.archived === true))
+    await s.provider.unarchiveThread(id)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === id).archived, false)
+  } finally {
+    await s.cleanup()
+  }
+})
+
+test('renameSession sets the native thread name', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.dir, text: 'hello' })
+    const done = await waitDone(s.turns, turnId)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === done.sessionId).title, 'hello')
+    assert.deepEqual(await s.provider.renameSession(done.sessionId, 'renamed thread'), { title: 'renamed thread' })
+    const setName = s.requests().find(request => request.method === 'thread/name/set')
+    assert.deepEqual(setName.params, { threadId: done.sessionId, name: 'renamed thread' })
+    assert.equal((await s.provider.listSessions()).find(row => row.id === done.sessionId).title, 'renamed thread')
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('turns carry the requested working directory', async () => {
   const s = setup()
   try {

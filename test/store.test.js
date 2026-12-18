@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mergeLaunchOptions, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, writeState } from '../src/store.js'
+import { mergeLaunchOptions, providerWorkspaceNames, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, writeState } from '../src/store.js'
 
 test('readState tolerates a state file without workspaces', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
@@ -12,6 +12,8 @@ test('readState tolerates a state file without workspaces', () => {
   const state = readState(file)
   assert.deepEqual(state.workspaces, {})
   assert.deepEqual(state.workspaceOrder, {})
+  assert.deepEqual(state.workspaceNames, {})
+  assert.deepEqual(providerWorkspaceNames(state, 'claude'), {})
   assert.deepEqual(providerWorkspaces(state, 'claude'), [])
   assert.equal(state.settings.providers.claude.model, 'x')
 })
@@ -64,6 +66,22 @@ test('writeState round-trips the dragged workspace order', () => {
   state.workspaceOrder.codex = ['/tmp/b', '/tmp/a']
   writeState(state, file)
   assert.deepEqual(providerWorkspaceOrder(readState(file), 'codex'), ['/tmp/b', '/tmp/a'])
+})
+
+test('providerWorkspaceNames trims names and drops malformed entries', () => {
+  const state = { workspaceNames: { claude: { '/a': '  Work  ', '/b': '', '/c': 7, '': 'none' } } }
+  assert.deepEqual(providerWorkspaceNames(state, 'claude'), { '/a': 'Work' })
+  assert.deepEqual(providerWorkspaceNames(state, 'codex'), {})
+  assert.deepEqual(providerWorkspaceNames({ workspaceNames: { claude: 'bad' } }, 'claude'), {})
+})
+
+test('writeState round-trips workspace names', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
+  const file = join(dir, 'state.json')
+  const state = readState(file)
+  state.workspaceNames.codex = { '/tmp/project': 'Named project' }
+  writeState(state, file)
+  assert.deepEqual(providerWorkspaceNames(readState(file), 'codex'), { '/tmp/project': 'Named project' })
 })
 
 test('sessionOptions reads one session choice and leaves the rest empty', () => {

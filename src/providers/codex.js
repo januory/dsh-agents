@@ -774,8 +774,17 @@ export function createCodexProvider(config) {
 
     async listSessions() {
       const rpc = await ensure()
-      const threads = await listAllThreads(rpc)
-      return threads.filter(thread => thread.parentThreadId === null || thread.parentThreadId === undefined).map(summary)
+      const [active, archived] = await Promise.all([listAllThreads(rpc), listAllThreads(rpc, { archived: true })])
+      const rows = new Map()
+      for (const thread of active) {
+        if (thread.parentThreadId !== null && thread.parentThreadId !== undefined) continue
+        rows.set(thread.id, { ...summary(thread), archived: false })
+      }
+      for (const thread of archived) {
+        if (thread.parentThreadId !== null && thread.parentThreadId !== undefined) continue
+        if (!rows.has(thread.id)) rows.set(thread.id, { ...summary(thread), archived: true })
+      }
+      return [...rows.values()]
     },
 
     async readTranscript(id, page) {
@@ -1076,6 +1085,14 @@ export function createCodexProvider(config) {
       const rpc = await ensure()
       const response = await rpc.request('thread/fork', { threadId: sessionId, excludeTurns: true }, { timeoutMs: 60_000 })
       return { id: response.thread.id, cwd: response.cwd, model: response.model }
+    },
+
+    async renameSession(sessionId, title) {
+      const name = title.trim()
+      if (name === '') throw new Error('codex: a session name is required')
+      const rpc = await ensure()
+      await rpc.request('thread/name/set', { threadId: sessionId, name })
+      return { title: name }
     },
 
     async archiveThread(sessionId) {

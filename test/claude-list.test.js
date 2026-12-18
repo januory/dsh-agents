@@ -15,22 +15,26 @@ function setup() {
   // no message and no title of its own, so it looks empty to the summary.
   const quiet = 'sess-quiet'
   const attachment = record('attachment', { attachment: { type: 'hook_success', content: 'x'.repeat(4096) } })
-  writeFileSync(join(project, `${quiet}.jsonl`), `${Array.from({ length: 40 }, () => attachment).join('\n')}\n`)
+  const quietBody = `${Array.from({ length: 40 }, () => attachment).join('\n')}\n`
+  writeFileSync(join(project, `${quiet}.jsonl`), quietBody)
+  const named = 'sess-named'
+  writeFileSync(join(project, `${named}.jsonl`), quietBody)
+  mkdirSync(join(project, named), { recursive: true })
+  writeFileSync(join(project, named, 'custom-title.json'), JSON.stringify({ customTitle: 'quiet name' }))
   const chatty = 'sess-chatty'
   writeFileSync(join(project, `${chatty}.jsonl`), [
     record('user', { message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } }),
     record('assistant', { message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: 'hi' }] } }),
   ].join('\n'))
-  return { dir, provider: createClaudeProvider({ command: 'claude', home }), quiet, chatty }
+  return { dir, provider: createClaudeProvider({ command: 'claude', home }), quiet, named, chatty }
 }
 
-test('an empty-looking transcript is listed only when the host keeps it', async () => {
+test('an empty-looking transcript is listed only with a native custom title', async () => {
   const s = setup()
   try {
-    assert.deepEqual((await s.provider.listSessions()).map(row => row.id), [s.chatty])
-    const kept = await s.provider.listSessions({ keep: id => id === s.quiet })
-    assert.deepEqual(kept.map(row => row.id).sort(), [s.chatty, s.quiet].sort())
-    assert.equal(kept.find(row => row.id === s.quiet).title, '')
+    const listed = await s.provider.listSessions()
+    assert.deepEqual(listed.map(row => row.id).sort(), [s.chatty, s.named].sort())
+    assert.equal(listed.find(row => row.id === s.named).title, 'quiet name')
   } finally {
     s.provider.dispose()
     rmSync(s.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })

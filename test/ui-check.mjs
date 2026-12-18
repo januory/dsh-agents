@@ -27,7 +27,7 @@ const probeCodexModel = process.env.PROBE_CODEX_MODEL ?? 'gpt-6-luna'
 await page.addInitScript(([model, codexModel]) => {
   // The blank new-session view is keyed by the empty session id.
   const blank = { ...(model === '' ? {} : { claude: { '': { model } } }), ...(codexModel === '' ? {} : { codex: { '': { model: codexModel } } }) }
-  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: blank }))
+  if (localStorage.getItem('dsh.agents.view.v1') === null) localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'dsh', selected: {}, query: '', expanded: {}, showArchived: false, groupBy: 'project', launch: blank }))
 }, [probeModel, probeCodexModel])
 const errors = []
 let expectUploadFailure = false
@@ -400,6 +400,53 @@ await step('workspace-new-session', async () => {
   const chip = (await page.locator('button[aria-label="选择工作区"], button[aria-label="Choose workspace"]').textContent()).trim()
   if (chip !== label) throw new Error(`workspace + did not preset the directory: ${chip} vs ${label}`)
   await shot('ui-04e-workspace-new')
+})
+
+await step('workspace-rename', async () => {
+  const titles = () => page.locator('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"] [class*="dag-title"]').allTextContents()
+  const rows = page.locator('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"]')
+  const chip = page.locator('button[aria-label="选择工作区"], button[aria-label="Choose workspace"]')
+  const original = (await chip.textContent()).trim()
+  const stateFile = join(out, 'home', 'agent-cli', 'state.json')
+  const renamed = `Renamed ${original}`
+  // Rename the workspace the new-session composer already selected, so the picker chip updates too.
+  let row = rows.filter({ hasText: original }).first()
+  await row.hover()
+  await page.waitForTimeout(200)
+  await row.locator('button[aria-haspopup="menu"]').click()
+  await page.getByText(/^(重命名|Rename)$/).first().click()
+  const input = page.locator('input[aria-label="工作区名称"], input[aria-label="Workspace name"]')
+  await input.waitFor({ timeout: 5000 })
+  const confirm = page.getByRole('button', { name: /^(重命名|Rename)$/ }).last()
+  if (!(await confirm.isDisabled())) throw new Error('workspace rename confirm should be disabled for the current name')
+  const duplicate = (await titles()).map(text => text.trim()).find(text => text !== '' && text !== original)
+  if (duplicate !== undefined) {
+    await input.fill(duplicate)
+    const alert = page.locator('[role="dialog"] [role="alert"]')
+    await alert.waitFor({ timeout: 5000 })
+    if (!/已存在|already exists/.test(await alert.textContent() ?? '')) throw new Error('duplicate workspace name did not show a conflict message')
+    if (!(await confirm.isDisabled())) throw new Error('workspace rename confirm should be disabled for a duplicate name')
+  }
+  await input.fill(renamed)
+  await confirm.click()
+  await page.waitForFunction(name => [...document.querySelectorAll('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"] [class*="dag-title"]')].some(el => el.textContent.trim() === name), renamed, { timeout: 5000 })
+  const stored = JSON.parse(readFileSync(stateFile, 'utf8')).workspaceNames?.claude ?? {}
+  const renamedPath = Object.entries(stored).find(([, name]) => name === renamed)?.[0]
+  if (renamedPath === undefined) throw new Error(`workspace name did not reach the host store: ${JSON.stringify(stored)}`)
+  await page.waitForFunction(name => document.querySelector('button[aria-label="选择工作区"], button[aria-label="Choose workspace"]')?.textContent.trim() === name, renamed, { timeout: 5000 })
+  await shot('ui-04e-workspace-renamed')
+  // Put the directory's previous title back so later probes see the original labels.
+  row = rows.filter({ hasText: renamed }).first()
+  await row.hover()
+  await page.waitForTimeout(200)
+  await row.locator('button[aria-haspopup="menu"]').click()
+  await page.getByText(/^(重命名|Rename)$/).first().click()
+  await input.waitFor({ timeout: 5000 })
+  await input.fill(original)
+  await confirm.click()
+  await page.waitForFunction(name => [...document.querySelectorAll('[data-slot="sidebar.workspaces"] [class*="dag-projectRow"] [class*="dag-title"]')].some(el => el.textContent.trim() === name), original, { timeout: 5000 })
+  const restored = JSON.parse(readFileSync(stateFile, 'utf8')).workspaceNames?.claude ?? {}
+  if (restored[renamedPath] !== original) throw new Error(`renaming back did not persist: ${JSON.stringify(restored)}`)
 })
 
 await step('workspace-menu', async () => {
@@ -1302,7 +1349,7 @@ await step('session-menu-touch', async () => {
   const context = await browser.newContext({ viewport: { width: 375, height: 700 }, hasTouch: true })
   const touch = await context.newPage()
   await touch.addInitScript(() => {
-    localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'claude', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project' }))
+    localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'claude', selected: {}, query: '', expanded: {}, showArchived: false, groupBy: 'project' }))
   })
   try {
     await touch.goto(url, { waitUntil: 'domcontentloaded' })
@@ -1766,7 +1813,7 @@ await step('mcp-codex-readonly', async () => {
 })
 
 await step('stale-selection', async () => {
-  await page.evaluate(() => localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'claude', selected: { claude: 'definitely-missing-session-xyz' }, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: {} })))
+  await page.evaluate(() => localStorage.setItem('dsh.agents.view.v1', JSON.stringify({ source: 'claude', selected: { claude: 'definitely-missing-session-xyz' }, query: '', expanded: {}, showArchived: false, groupBy: 'project', launch: {} })))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await switcher().waitFor({ timeout: 60_000 })
   await page.locator('[class*="dag-heroTitle"]').first().waitFor({ timeout: 30_000 })

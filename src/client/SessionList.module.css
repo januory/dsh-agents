@@ -251,7 +251,7 @@
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
-.sessionRow.hidden .title {
+.sessionRow.archived .title {
   color: var(--dsw-alias-label-caption);
 }
 

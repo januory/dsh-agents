@@ -288,6 +288,30 @@ test('a rename local command settles from its marked result without a user repla
   }
 })
 
+test('renameSession runs the native rename command for live and closed sessions', async () => {
+  const s = setup()
+  try {
+    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })
+    const { sessionId } = await waitStatus(s.turns, first.turnId, ['done'])
+    assert.deepEqual(await s.provider.renameSession(sessionId, 'live rename'), { title: 'live rename' })
+    assert.equal(s.spawns(), 1)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === sessionId).title, 'live rename')
+    const liveDisk = await s.provider.readTranscript(sessionId)
+    assert.ok(liveDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: live rename' && event.localCommand === true))
+
+    s.provider.closeSession(sessionId)
+    await waitExits(s, 1)
+    assert.deepEqual(await s.provider.renameSession(sessionId, 'closed rename'), { title: 'closed rename' })
+    assert.equal(s.spawns(), 2)
+    await waitExits(s, 2)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === sessionId).title, 'closed rename')
+    const closedDisk = await s.provider.readTranscript(sessionId)
+    assert.ok(closedDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: closed rename' && event.localCommand === true))
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('a slash command the CLI answers itself settles without a user replay', async () => {
   const s = setup()
   try {

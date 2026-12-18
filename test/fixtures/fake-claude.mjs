@@ -192,8 +192,11 @@ rl.on('line', line => {
     const name = text.slice('/rename'.length).trim() || 'renamed'
     const uuid = randomUUID()
     const stdout = `<local-command-stdout>Session renamed to: ${name}</local-command-stdout>`
+    mkdirSync(join(dir, sessionId), { recursive: true })
+    writeFileSync(join(dir, sessionId, 'custom-title.json'), JSON.stringify({ customTitle: name }))
     record({ type: 'user', uuid: randomUUID(), isMeta: true, message: { role: 'user', content: '<local-command-caveat>run directly in Claude Code</local-command-caveat>' } })
     record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content: `<command-name>/rename</command-name>\n<command-args>${name}</command-args>` } })
+    record({ type: 'custom-title', customTitle: name, uuid: randomUUID() })
     record({ type: 'system', subtype: 'local_command', uuid, content: stdout, commandRun: { command: 'rename', args: name } })
     out({ type: 'system', subtype: 'session_title_changed', title: name, session_id: sessionId })
     out({ type: 'assistant', session_id: sessionId, uuid, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: `Session renamed to: ${name}` }], usage: { input_tokens: 0, output_tokens: 0 } }, local_command_source: stdout, local_command_run: { command: 'rename', args: name } })

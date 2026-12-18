@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Button, HoverCard, IconChevronRightOutlineMedium, IconCloseOutlineMedium, IconEllipsisOutlineMedium, IconEyeOffOutlineMedium, IconEyeOutlineMedium,
+  Button, HoverCard, IconChevronRightOutlineMedium, IconCloseOutlineMedium, IconEllipsisOutlineMedium,
   IconFolderCloseRegular, IconNewChatOutlineRegular, IconProjectAddOutlineRegular, IconRefreshOutlineMedium, IconSearchOutlineMedium, IconSlidersTwoOutlineMedium,
   MarqueeText, Menu, Modal, StateDot, Tooltip, useRowDragPreview, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -8,33 +8,36 @@ import { cx } from './cx.js'
 import { DirectoryFlow } from './DirectoryFlow.jsx'
 import { SourceIcon } from './SourceIcon.jsx'
 import { SourceHeaderSelect } from './SourceHeaderSelect.jsx'
-import { basename, createdLabel, timeLabel } from './labels.js'
+import { createdLabel, timeLabel, workspaceName } from './labels.js'
 import { rowState } from './row-state.js'
 import css from './SessionList.module.css'
 
 const PAGE = 5
+const EMPTY_NAMES = {}
 
-function matches(row, query) {
+function matches(row, query, workspace) {
   const q = query.trim().toLowerCase()
   if (q === '') return true
   return row.title.toLowerCase().includes(q) || (row.cwd ?? '').toLowerCase().includes(q) || row.id.toLowerCase().includes(q)
+    || (typeof workspace === 'string' && workspace.toLowerCase().includes(q))
 }
 
-function groupRows(rows, workspaces, query, order) {
+function groupRows(rows, workspaces, query, order, names) {
   const groups = new Map()
   for (const row of rows) {
     const key = row.cwd ?? ''
-    if (!groups.has(key)) groups.set(key, { key, label: basename(key), rows: [], pinned: false, addedAt: 0 })
+    if (!groups.has(key)) groups.set(key, { key, label: workspaceName(key, names), rows: [], pinned: false, addedAt: 0 })
     groups.get(key).rows.push(row)
   }
   const q = query.trim().toLowerCase()
   for (const workspace of workspaces) {
+    const label = workspaceName(workspace.path, names)
     const existing = groups.get(workspace.path)
     if (existing !== undefined) {
       existing.pinned = true
       existing.addedAt = workspace.addedAt
-    } else if (q === '' || workspace.path.toLowerCase().includes(q)) {
-      groups.set(workspace.path, { key: workspace.path, label: basename(workspace.path), rows: [], pinned: true, addedAt: workspace.addedAt })
+    } else if (q === '' || workspace.path.toLowerCase().includes(q) || label.toLowerCase().includes(q)) {
+      groups.set(workspace.path, { key: workspace.path, label, rows: [], pinned: true, addedAt: workspace.addedAt })
     }
   }
   const recency = group => Math.max(group.rows[0]?.updatedAt ?? 0, group.addedAt)
@@ -131,7 +134,7 @@ function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuO
   const titleRef = useRef(null)
   const body = (
     <div
-      className={cx(css.sessionRow, selected && css.selected, menuOpen && css.menuOpen, row.hidden && css.hidden)}
+      className={cx(css.sessionRow, selected && css.selected, menuOpen && css.menuOpen, row.archived && css.archived)}
       role="treeitem"
       aria-selected={selected}
       tabIndex={0}
@@ -148,7 +151,6 @@ function SessionRow({ row, selected, now, turn, active, t, onOpen, onMenu, menuO
       <MarqueeText ref={titleRef} className={css.title}>{title}</MarqueeText>
       <span className={css.rowResting}>
         <span className={css.time}>{status.label ?? timeLabel(row.updatedAt, now, t)}</span>
-        {row.hidden && <IconEyeOffOutlineMedium size={12} />}
       </span>
       <span className={css.rowActions} onClick={event => event.stopPropagation()}>
         <Tooltip label={t('row.menu', { name: title })} delayMs={400} side="bottom">
@@ -227,13 +229,13 @@ function Group({ group, expanded, visible, t, onToggle, onMore, onLess, onNew, o
 
 /**
  * The sidebar browsing region for a foreign agent CLI: same row geometry as
- * the dsh session list, grouped by project, with search, hide and rename.
+ * the dsh session list, grouped by project, with search, archive and rename.
  * New sessions come from the shipped New-session button or a workspace row's
  * new-chat action; the header's add action pins a directory as a workspace.
  */
 export function SessionList(props) {
   const { wide, expandSidebar, useSectionScroller, t } = props
-  const { renderFactorySlot, useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowHidden, refresh, rename, hide, closeSession, addWorkspace, removeWorkspace, reorderWorkspaces } = props
+  const { renderFactorySlot, useAgentView, useAgentProviders, useAgentSessions, useAgentTranscript, useSidebarDirectoryFlow, open, setSource, setQuery, toggleGroup, setGroupBy, setShowArchived, refresh, rename, archive, closeSession, addWorkspace, removeWorkspace, reorderWorkspaces, renameWorkspace } = props
   const view = useAgentView(s => s)
   const source = view.source
   const providers = useAgentProviders(s => s)
@@ -248,6 +250,11 @@ export function SessionList(props) {
   const [renameBusy, setRenameBusy] = useState(false)
   const [renameError, setRenameError] = useState(null)
   const renameComposing = useRef(false)
+  const [workspaceRename, setWorkspaceRename] = useState(null)
+  const [workspaceRenameText, setWorkspaceRenameText] = useState('')
+  const [workspaceRenameBusy, setWorkspaceRenameBusy] = useState(false)
+  const [workspaceRenameError, setWorkspaceRenameError] = useState(null)
+  const workspaceRenameComposing = useRef(false)
   const [visible, setVisible] = useState({})
   const [notice, setNotice] = useState(null)
   const [flowOpen, setFlowOpen] = useState(false)
@@ -261,8 +268,22 @@ export function SessionList(props) {
   const searchInput = useRef(null)
   const now = Date.now()
   const provider = providers.list.find(p => p.id === source)
-  const rows = useMemo(() => (bucket?.list ?? []).filter(row => (view.showHidden || !row.hidden) && matches(row, view.query)), [bucket?.list, view.showHidden, view.query])
-  const groups = useMemo(() => groupRows(rows, bucket?.workspaces ?? [], view.query, bucket?.workspaceOrder ?? []), [rows, bucket?.workspaces, bucket?.workspaceOrder, view.query])
+  const workspaceNames = bucket?.workspaceNames ?? EMPTY_NAMES
+  const rows = useMemo(() => (bucket?.list ?? []).filter(row => (view.showArchived || !row.archived) && matches(row, view.query, workspaceName(row.cwd ?? '', workspaceNames))), [bucket?.list, workspaceNames, view.showArchived, view.query])
+  const groups = useMemo(() => groupRows(rows, bucket?.workspaces ?? [], view.query, bucket?.workspaceOrder ?? [], workspaceNames), [rows, bucket?.workspaces, bucket?.workspaceOrder, workspaceNames, view.query])
+  const workspaceTitles = useMemo(() => {
+    const entries = new Map()
+    for (const row of bucket?.list ?? []) {
+      if (typeof row.cwd === 'string' && row.cwd !== '') entries.set(row.cwd, workspaceName(row.cwd, workspaceNames))
+    }
+    for (const workspace of bucket?.workspaces ?? []) entries.set(workspace.path, workspaceName(workspace.path, workspaceNames))
+    return [...entries.entries()]
+  }, [bucket?.list, bucket?.workspaces, workspaceNames])
+  const workspaceRenameTrimmed = workspaceRenameText.trim()
+  const workspaceRenameDuplicate = workspaceRename !== null && workspaceRenameTrimmed !== ''
+    && workspaceTitles.some(([key, label]) => key !== workspaceRename.key && label === workspaceRenameTrimmed)
+  const workspaceRenameBlocked = workspaceRenameBusy || workspaceRename === null || workspaceRenameTrimmed === ''
+    || workspaceRenameTrimmed === workspaceRename.label || workspaceRenameDuplicate
   const drag = useWorkspaceDrag(groups, paths => { void reorderWorkspaces(source, paths) })
   const selectedId = view.selected[source]
   const turn = transcript.provider === source && transcript.turn !== null ? { ...transcript.turn, sessionId: transcript.key?.slice(source.length + 1) } : undefined
@@ -293,13 +314,14 @@ export function SessionList(props) {
 
   const menuItems = menu === null ? [] : menu.kind === 'session' ? [
     { id: 'rename', label: t('row.rename') },
-    { id: 'hide', label: menu.row.hidden ? t('row.unhide') : t('row.hide'), icon: menu.row.hidden ? <IconEyeOutlineMedium size={14} /> : <IconEyeOffOutlineMedium size={14} /> },
+    { id: 'archive', label: menu.row.archived ? t('row.unarchive') : t('row.archive') },
     // Only a process this plugin started can be closed; a terminal session is the user's own.
     ...(menu.row.owned ? [{ id: 'closeProcess', label: t('row.closeProcess'), icon: <IconCloseOutlineMedium size={14} /> }] : []),
     { type: 'separator', id: 'sep' },
     { id: 'copyId', label: t('row.copyId') },
     ...(menu.row.cwd ? [{ id: 'copyPath', label: t('row.copyPath') }] : []),
   ] : [
+    { id: 'rename', label: t('group.rename') },
     { id: 'copyPath', label: t('row.copyPath') },
     ...(menu.group.pinned && menu.group.rows.length === 0 ? [{ type: 'separator', id: 'sep' }, { id: 'removeWorkspace', label: t('group.remove'), icon: <IconCloseOutlineMedium size={14} /> }] : []),
   ]
@@ -309,7 +331,7 @@ export function SessionList(props) {
     { id: 'group:project', label: t('view.group.project') },
     { id: 'group:flat', label: t('view.group.flat') },
     { type: 'separator', id: 'sep' },
-    { id: 'hidden', label: t('view.hidden') },
+    { id: 'archived', label: t('view.archived') },
     { id: 'refresh', label: t('view.refresh'), icon: <IconRefreshOutlineMedium size={14} /> },
   ]
 
@@ -350,6 +372,34 @@ export function SessionList(props) {
       setRenameBusy(false)
       if (answer.ok) setRenameTarget(null)
       else setRenameError(answer.error)
+    })
+  }
+  const startWorkspaceRename = group => {
+    const label = group.label || workspaceName(group.key, workspaceNames)
+    setWorkspaceRename({ key: group.key, label })
+    setWorkspaceRenameText(label)
+    setWorkspaceRenameBusy(false)
+    setWorkspaceRenameError(null)
+  }
+  const closeWorkspaceRename = () => {
+    if (!workspaceRenameBusy) setWorkspaceRename(null)
+  }
+  const confirmWorkspaceRename = () => {
+    if (workspaceRenameBlocked || workspaceRename === null) return
+    const target = workspaceRename
+    const trimmed = workspaceRenameTrimmed
+    setWorkspaceRenameBusy(true)
+    setWorkspaceRenameError(null)
+    void renameWorkspace(source, target.key, trimmed).then(answer => {
+      setWorkspaceRenameBusy(false)
+      if (answer.ok) {
+        setWorkspaceRename(null)
+        return
+      }
+      setWorkspaceRenameError(answer.code === 'name-conflict' ? t('rename.workspace.duplicate', { name: trimmed }) : answer.error)
+    }).catch(error => {
+      setWorkspaceRenameBusy(false)
+      setWorkspaceRenameError(error instanceof Error ? error.message : String(error))
     })
   }
 
@@ -410,7 +460,7 @@ export function SessionList(props) {
               open={optionsOpen}
               onClose={() => setOptionsOpen(false)}
               items={optionItems}
-              selectedIds={view.groupBy === 'flat' ? ['group:flat', ...(view.showHidden ? ['hidden'] : [])] : ['group:project', ...(view.showHidden ? ['hidden'] : [])]}
+              selectedIds={view.groupBy === 'flat' ? ['group:flat', ...(view.showArchived ? ['archived'] : [])] : ['group:project', ...(view.showArchived ? ['archived'] : [])]}
               selection="check"
               align="end"
               side="bottom"
@@ -423,7 +473,7 @@ export function SessionList(props) {
                   refresh(source)
                   return
                 }
-                if (id === 'hidden') setShowHidden(!view.showHidden)
+                if (id === 'archived') setShowArchived(!view.showArchived)
                 else if (id.startsWith('group:')) setGroupBy(id.slice('group:'.length))
               }}
               anchor={(
@@ -500,7 +550,8 @@ export function SessionList(props) {
           const target = menu
           setMenu(null)
           if (target.kind === 'group') {
-            if (id === 'copyPath') void writeClipboard(target.group.key)
+            if (id === 'rename') startWorkspaceRename(target.group)
+            else if (id === 'copyPath') void writeClipboard(target.group.key)
             else if (id === 'removeWorkspace') void removeWorkspace(source, target.group.key)
             return
           }
@@ -509,7 +560,7 @@ export function SessionList(props) {
             setRenameTarget(row)
             setRenameText(row.title || '')
             setRenameError(null)
-          } else if (id === 'hide') void hide(row.provider, row.id, !row.hidden)
+          } else if (id === 'archive') void archive(row.provider, row.id, row.cwd, !row.archived)
           else if (id === 'closeProcess') void closeSession(row.provider, row.id)
           else if (id === 'copyId') void writeClipboard(row.id)
           else if (id === 'copyPath') void writeClipboard(row.cwd ?? '')
@@ -546,6 +597,38 @@ export function SessionList(props) {
           }}
         />
         {renameError !== null && <div className={css.renameError} role="alert">{renameError}</div>}
+      </Modal>
+      <Modal
+        open={workspaceRename !== null}
+        onClose={closeWorkspaceRename}
+        title={t('rename.workspace.title')}
+        closeLabel={t('notice.dismiss')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={workspaceRenameBusy} onClick={closeWorkspaceRename}>{t('rename.cancel')}</Button>
+            <Button variant="primary" disabled={workspaceRenameBlocked} onClick={confirmWorkspaceRename}>{t('rename.save')}</Button>
+          </>
+        )}
+      >
+        <input
+          className={css.renameInput}
+          value={workspaceRenameText}
+          aria-label={t('rename.workspace.field')}
+          data-modal-autofocus
+          disabled={workspaceRenameBusy}
+          onFocus={event => event.target.select()}
+          onChange={event => { setWorkspaceRenameText(event.target.value); setWorkspaceRenameError(null) }}
+          onCompositionStart={() => { workspaceRenameComposing.current = true }}
+          onCompositionEnd={() => { workspaceRenameComposing.current = false }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !workspaceRenameComposing.current) {
+              event.preventDefault()
+              confirmWorkspaceRename()
+            }
+          }}
+        />
+        {workspaceRenameDuplicate && <div className={css.renameError} role="alert">{t('rename.workspace.duplicate', { name: workspaceRenameTrimmed })}</div>}
+        {workspaceRenameError !== null && <div className={css.renameError} role="alert">{workspaceRenameError}</div>}
       </Modal>
     </div>
   )

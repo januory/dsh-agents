@@ -289,6 +289,7 @@ export function ConversationPage(props) {
       usage={transcript.usage ?? null}
       models={models}
       workspaces={workspaces}
+      workspaceNames={bucket?.workspaceNames}
       initialCwd={transcript.cwd}
       newNonce={transcript.newNonce}
       renderFactorySlot={renderFactorySlot}

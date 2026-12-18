@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular, IconPlusOutlineRegular, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { DirectoryFlow } from './DirectoryFlow.jsx'
-import { basename } from './labels.js'
+import { workspaceName } from './labels.js'
 import css from './WorkspaceSelect.module.css'
 
 const ADD = '::add-workspace'
 const VISIBLE_ROWS = 6
+const EMPTY_NAMES = {}
 
 /** Shortest trailing path segments that tell same-named directories apart. */
 function suffixes(rows) {
@@ -31,17 +32,17 @@ function suffixes(rows) {
  * directories listed the chip opens the flow directly; with no flow composed
  * the add entry is absent.
  */
-export function WorkspaceSelect({ t, workspaces, value, onChange, open, onOpenChange, renderFactorySlot, useDirectoryFlow, addWorkspace, providerId, disabled }) {
+export function WorkspaceSelect({ t, workspaces, workspaceNames = EMPTY_NAMES, value, onChange, open, onOpenChange, renderFactorySlot, useDirectoryFlow, addWorkspace, providerId, disabled }) {
   const [query, setQuery] = useState('')
   const [error, setError] = useState(null)
   const [flowOpen, setFlowOpen] = useState(false)
   const [adopting, setAdopting] = useState(false)
   const buttonRef = useRef(null)
-  const rows = useMemo(() => workspaces.map(workspace => ({ ...workspace, label: basename(workspace.path) })), [workspaces])
+  const rows = useMemo(() => workspaces.map(workspace => ({ ...workspace, label: workspaceName(workspace.path, workspaceNames) })), [workspaces, workspaceNames])
   const apart = useMemo(() => suffixes(rows), [rows])
   const q = query.trim().toLowerCase()
   const matching = q === '' ? rows : rows.filter(row => row.label.toLowerCase().includes(q) || row.path.toLowerCase().includes(q))
-  const label = value === '' ? undefined : basename(value)
+  const label = value === '' ? undefined : workspaceName(value, workspaceNames)
   const flowAvailable = useDirectoryFlow(occupied => occupied)
   const flowBusy = flowOpen || adopting
   // An occupant that unloads mid-interaction leaves nobody to cancel.

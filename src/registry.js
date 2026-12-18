@@ -9,6 +9,7 @@
  * @property {number} updatedAt
  * @property {number} messageCount
  * @property {string} [model]
+ * @property {boolean} [archived] - the CLI's own archive state
  * @property {string} [path] - native transcript file, when the CLI keeps one
  *
  * @typedef {object} TranscriptCursor - byte boundary between transcript pages; `aligned` means a record there opens a turn.
@@ -67,7 +68,7 @@
  * @property {string} id
  * @property {string} label
  * @property {() => Promise<{ available: boolean, command: string, version?: string, error?: string }>} detect
- * @property {(options?: { keep?: (sessionId: string) => boolean }) => Promise<SessionSummary[]>} listSessions - `keep` forces a row the provider would otherwise drop as empty
+ * @property {() => Promise<SessionSummary[]>} listSessions
  * @property {(sessionId: string, page?: { before?: TranscriptCursor, from?: TranscriptCursor }) => Promise<{ session?: SessionSummary, events: TurnEvent[], tasks?: object[], usage?: object, cursor?: TranscriptCursor, hasEarlier?: boolean }>} readTranscript
  * @property {(sessionId: string, boundaryId: string) => Promise<string | null>} [compactionSummary] - the summary a compaction boundary wrote for the model
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
@@ -86,6 +87,9 @@
  * @property {(parentSessionId: string, childId: string, page?: { before?: TranscriptCursor, from?: TranscriptCursor }) => Promise<{ session: SessionSummary, events: TurnEvent[], tasks?: object[], usage?: object, subagent?: SubagentEntry, cursor?: TranscriptCursor, hasEarlier?: boolean }>} [readSubagentTranscript]
  * @property {() => string[]} [heldSessions] - session ids whose CLI process this plugin started and still holds
  * @property {(sessionId: string) => { closed: boolean } | Promise<{ closed: boolean }>} [closeSession]
+ * @property {(sessionId: string, title: string) => Promise<{ title: string }>} [renameSession] - apply the CLI's native session name
+ * @property {(sessionId: string) => Promise<{ archived: boolean }>} [archiveThread] - apply the CLI's native archive state
+ * @property {(sessionId: string) => Promise<{ unarchived: boolean }>} [unarchiveThread] - clear the CLI's native archive state
  * @property {(sessionId: string, cwd: string) => Promise<{ servers: McpServer[] }>} [mcpStatus]
  * @property {(sessionId: string, cwd: string, name: string) => Promise<unknown>} [mcpReconnect]
  * @property {(sessionId: string, cwd: string, name: string, enabled: boolean) => Promise<unknown>} [mcpToggle]

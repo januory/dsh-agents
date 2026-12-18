@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -266,13 +266,33 @@ export function createClaudeProvider(config) {
     }
   }
 
+  function archiveStateOf(path) {
+    try {
+      const value = JSON.parse(readFileSync(join(path.slice(0, -'.jsonl'.length), 'archived.json'), 'utf8'))
+      if (typeof value?.archived !== 'boolean' || typeof value.at !== 'string') return undefined
+      const atMs = Date.parse(value.at)
+      return Number.isFinite(atMs) ? { archived: value.archived, atMs } : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  function writeArchive(id, archived) {
+    const path = findPath(id)
+    const dir = path.slice(0, -'.jsonl'.length)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(join(dir, 'archived.json'), JSON.stringify({ archived, at: new Date().toISOString(), by: 'sdk' }), { mode: 0o600 })
+    summaryCache.delete(path)
+  }
+
   function summarizeFile({ path, id }, live) {
     const stat = statSync(path)
-    const key = `${stat.mtimeMs}:${stat.size}`
+    const archive = archiveStateOf(path)
+    const key = `${stat.mtimeMs}:${stat.size}:${archive?.archived === true ? archive.atMs : ''}`
     const cached = summaryCache.get(path)
     if (cached !== undefined && cached.key === key) return { ...cached.summary, live: live?.live }
     const { head, tail, size } = headTail(path)
-    const summary = summarizeClaude({ path, id, head, tail, size, mtimeMs: stat.mtimeMs, customTitle: customTitleOf(id), live: live?.live })
+    const summary = summarizeClaude({ path, id, head, tail, size, mtimeMs: stat.mtimeMs, customTitle: customTitleOf(id), live: live?.live, archivedAt: archive?.archived === true ? archive.atMs : undefined })
     summaryCache.set(path, { key, summary })
     return summary
   }
@@ -417,7 +437,16 @@ export function createClaudeProvider(config) {
     try { task.finishedAt = statSync(task.outputFile).mtimeMs } catch { task.finishedAt = Date.now() }
   }
 
+  function failLocal(entry, error) {
+    const pending = entry.local
+    if (pending === undefined) return
+    entry.local = undefined
+    clearTimeout(pending.timer)
+    pending.reject(error)
+  }
+
   function dropEntry(entry) {
+    failLocal(entry, new Error('claude: session closed before the command finished'))
     entry.dead = true
     clearTimeout(entry.idleTimer)
     if (entry.sessionId !== undefined && children.get(entry.sessionId) === entry) children.delete(entry.sessionId)
@@ -572,7 +601,7 @@ export function createClaudeProvider(config) {
   }
 
   function spawnEntry(request, command, args, key) {
-    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
+    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, local: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
     const respond = (requestId, response) => {
       entry.child.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`)
     }
@@ -671,6 +700,16 @@ export function createClaudeProvider(config) {
             config.onCapacity?.(model, info.contextWindow)
           }
         }
+        if (entry.local !== undefined) {
+          if (frame.type === 'result') {
+            const pending = entry.local
+            entry.local = undefined
+            clearTimeout(pending.timer)
+            if (frame.is_error === true) pending.reject(new Error(String(frame.result ?? frame.subtype ?? 'command failed')))
+            else pending.resolve()
+          }
+          return
+        }
         const turn = entry.current
         // An interrupt's trailing frames belong to the aborted turn, even if
         // the user already started the next one on the same child.
@@ -728,7 +767,10 @@ export function createClaudeProvider(config) {
         const stderr = entry.child.stderr().trim()
         settleTurn(entry, { status: 'error', error: stderr !== '' ? stderr.slice(-2000) : `claude exited with ${signal ?? code} before completing the turn` })
       },
-      onError: error => settleTurn(entry, { status: 'error', error: messageOf(error) }),
+      onError: error => {
+        failLocal(entry, error)
+        settleTurn(entry, { status: 'error', error: messageOf(error) })
+      },
     })
     if (entry.child.pid !== undefined) ownPids.add(entry.child.pid)
     return entry
@@ -947,6 +989,61 @@ export function createClaudeProvider(config) {
     }
   }
 
+  function sendLocalCommand(entry, sessionId, text) {
+    return new Promise((resolve, reject) => {
+      if (entry.local !== undefined) {
+        reject(new Error('claude: session is busy'))
+        return
+      }
+      const timer = setTimeout(() => {
+        if (entry.local?.reject !== reject) return
+        entry.local = undefined
+        reject(new Error('claude: command timed out'))
+      }, 30_000)
+      timer.unref?.()
+      entry.local = { resolve, reject, timer }
+      entry.child.write(`${JSON.stringify({ type: 'user', session_id: sessionId, message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null })}\n`)
+    })
+  }
+
+  function spawnLocalCommand(command, sessionId, cwd, text) {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      let timer
+      let child
+      const finish = error => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (child?.pid !== undefined) ownPids.delete(child.pid)
+        child?.endInput()
+        child?.kill()
+        if (error === undefined) resolve()
+        else reject(error)
+      }
+      child = spawnLines({
+        command,
+        args: ['-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', `--resume=${sessionId}`],
+        cwd,
+        onLine: line => {
+          const frame = parseJsonLine(line)
+          if (frame?.type !== 'result') return
+          finish(frame.is_error === true ? new Error(String(frame.result ?? frame.subtype ?? 'command failed')) : undefined)
+        },
+        onExit: ({ code, signal }) => {
+          const stderr = child?.stderr().trim() ?? ''
+          finish(new Error(stderr !== '' ? stderr.slice(-2000) : `claude exited with ${signal ?? code} before the command finished`))
+        },
+        onError: error => { finish(error) },
+      })
+      if (child.pid !== undefined) ownPids.add(child.pid)
+      timer = setTimeout(() => { finish(new Error('claude: command timed out')) }, 30_000)
+      timer.unref?.()
+      child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-command-${randomUUID()}`, request: { subtype: 'initialize', hooks: {} } })}\n`)
+      child.write(`${JSON.stringify({ type: 'user', session_id: sessionId, message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null })}\n`)
+    })
+  }
+
   function mcpConfigPath() {
     for (const candidate of [join(home, '.claude.json'), join(homedir(), '.claude.json')]) if (existsSync(candidate)) return candidate
     return join(homedir(), '.claude.json')
@@ -991,17 +1088,15 @@ export function createClaudeProvider(config) {
       }
     },
 
-    async listSessions({ keep } = {}) {
+    async listSessions() {
       const live = liveSessions()
       const summaries = []
       for (const file of transcriptFiles()) {
         try {
           const info = live.get(file.id)
           const summary = summarizeFile(file, info === undefined ? undefined : { live: { ...info, status: info.status, waitingFor: info.waitingFor, entrypoint: info.entrypoint, kind: info.kind } })
-          // The summary only reads the head and tail of a transcript, so a long one
-          // whose windows hold nothing but hook attachments looks empty. The host
-          // keeps the ones the user named, which only it knows.
-          if (summary.messageCount === 0 && summary.title === '' && keep?.(summary.id) !== true) continue
+          // Head and tail windows of a long transcript can hold nothing but hook attachments.
+          if (summary.messageCount === 0 && summary.title === '') continue
           summaries.push(summary)
         } catch {
           // An unreadable transcript is skipped; the rest of the list still loads.
@@ -1145,6 +1240,38 @@ export function createClaudeProvider(config) {
       return withMcpChild(id, cwd, entry => mcpRequest(entry, { subtype: 'mcp_set_servers', servers, hint: scope }))
     },
 
+    async renameSession(id, title) {
+      const name = title.trim()
+      if (name === '') throw new Error('claude: a session name is required')
+      const path = findPath(id)
+      const live = liveSessions().get(id)
+      if (live !== undefined) throw new Error(`claude: session is open in another Claude process (pid ${live.pid}); close it there before renaming here`)
+      const entry = entryFor(id)
+      if (entry !== undefined) {
+        if (entry.current !== undefined || entry.local !== undefined || entry.draining) throw new Error('claude: session has a running turn')
+        await sendLocalCommand(entry, id, `/rename ${name}`)
+      } else {
+        const command = resolveCommand(commandName)
+        if (command === undefined) throw new Error(`claude: "${commandName}" was not found on PATH`)
+        const cwd = summarizeFile({ path, id }).cwd
+        if (cwd === undefined) throw new Error(`claude: session ${id} has no working directory`)
+        if (!existsSync(cwd)) throw new Error(`claude: working directory does not exist: ${cwd}`)
+        await spawnLocalCommand(command, id, cwd, `/rename ${name}`)
+      }
+      summaryCache.delete(path)
+      return { title: name }
+    },
+
+    async archiveThread(id) {
+      writeArchive(id, true)
+      return { archived: true }
+    },
+
+    async unarchiveThread(id) {
+      writeArchive(id, false)
+      return { unarchived: true }
+    },
+
     async startTurn(request, sink) {
       const command = resolveCommand(commandName)
       if (command === undefined) throw new Error(`claude: "${commandName}" was not found on PATH`)
@@ -1156,6 +1283,7 @@ export function createClaudeProvider(config) {
       }
       const key = optionKey(request.options)
       let entry = entryFor(request.sessionId)
+      if (entry !== undefined && entry.local !== undefined) throw new Error('claude: session is busy')
       if (entry !== undefined && entry.key !== key) {
         entry.child.endInput()
         entry.child.kill()

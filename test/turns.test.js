@@ -225,25 +225,26 @@ test('registry validates providers and disposes', () => {
   assert.equal(registry.list().length, 0)
 })
 
-test('store overlays titles and hidden flags without touching native data', () => {
+test('store overlays unread flags without overriding native titles or archive state', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
   const path = join(dir, 'state.json')
   try {
-    assert.deepEqual(readState(path), { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, capacity: {} })
+    assert.deepEqual(readState(path), { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} })
     const state = readState(path)
     state.sessions['claude:s1'] = { title: 'mine', hidden: true, unread: true }
     state.settings.providers.claude = { permissionMode: 'plan', model: 'opus' }
     writeState(state, path)
     const loaded = readState(path)
-    const summary = applyOverlay({ provider: 'claude', id: 's1', title: 'native' }, loaded)
-    assert.equal(summary.title, 'mine')
-    assert.equal(summary.hidden, true)
-    assert.equal(summary.renamed, true)
+    const summary = applyOverlay({ provider: 'claude', id: 's1', title: 'native', archived: true }, loaded)
+    assert.equal(summary.title, 'native')
+    assert.equal(summary.archived, true)
+    assert.equal(summary.hidden, undefined)
     assert.equal(summary.unread, true)
     assert.deepEqual(providerSettings(loaded, 'claude'), { permissionMode: 'plan', model: 'opus' })
     assert.deepEqual(providerSettings(loaded, 'codex'), { permissionMode: '', model: '' })
-    const other = applyOverlay({ provider: 'claude', id: 's2', title: 'native' }, loaded)
+    const other = applyOverlay({ provider: 'claude', id: 's2', title: 'native', archived: false }, loaded)
     assert.equal(other.title, 'native')
+    assert.equal(other.archived, false)
     assert.equal(other.unread, false)
   } finally {
     rmSync(dir, { recursive: true, force: true })

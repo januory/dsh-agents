@@ -353,6 +353,7 @@ export function codexThreadSummary(thread) {
     createdAt: (thread.createdAt ?? 0) * 1000,
     updatedAt: (thread.updatedAt ?? thread.createdAt ?? 0) * 1000,
     messageCount: 0,
+    archived: thread.archived === true,
     path: thread.path ?? undefined,
     historyMode: thread.historyMode,
     source: typeof thread.source === 'string' ? thread.source : thread.source?.custom ?? 'unknown',

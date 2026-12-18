@@ -65,7 +65,8 @@ rl.on('line', line => {
       if (params.ancestorThreadId !== undefined) data = descendantsOf(params.ancestorThreadId)
       else if (params.parentThreadId !== undefined) data = data.filter(thread => thread.parentThreadId === params.parentThreadId)
       if (Array.isArray(params.sourceKinds) && params.sourceKinds.length > 0) data = data.filter(thread => params.sourceKinds.includes(sourceOf(thread)))
-      if (params.archived === false) data = data.filter(thread => thread.archived !== true)
+      if (params.archived === true) data = data.filter(thread => thread.archived === true)
+      else if (params.archived === false) data = data.filter(thread => thread.archived !== true)
       reply(id, { data, nextCursor: null })
       return
     }
@@ -246,11 +247,35 @@ rl.on('line', line => {
       reply(id, { thread, cwd: thread.cwd, model: thread.model })
       return
     }
-    case 'thread/archive':
-    case 'thread/unarchive':
-    case 'thread/delete':
+    case 'thread/archive': {
+      const thread = threads.get(params.threadId)
+      if (thread !== undefined) thread.archived = true
       reply(id, {})
       return
+    }
+    case 'thread/unarchive': {
+      const thread = threads.get(params.threadId)
+      if (thread !== undefined) thread.archived = false
+      reply(id, {})
+      return
+    }
+    case 'thread/delete': {
+      threads.delete(params.threadId)
+      reply(id, {})
+      return
+    }
+    case 'thread/name/set': {
+      const thread = threads.get(params.threadId)
+      if (thread === undefined) {
+        out({ id, error: { code: -32602, message: 'thread not found' } })
+        return
+      }
+      thread.name = params.name
+      thread.updatedAt = now()
+      reply(id, {})
+      notify('thread/name/updated', { threadId: thread.id, threadName: params.name })
+      return
+    }
     case 'skills/list':
       reply(id, { data: [{ cwd: params.cwds?.[0] ?? '/tmp', errors: [], skills: [{ name: 'commit', description: 'Write commit messages', enabled: true, path: '/skills/commit', scope: 'user' }] }] })
       return

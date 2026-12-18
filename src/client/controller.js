@@ -18,11 +18,11 @@ const TAIL_MAX_READS = 20
 
 export const SOURCES = ['dsh', 'claude', 'codex']
 
-const VIEW_DEFAULTS = { source: 'dsh', selected: {}, query: '', expanded: {}, showHidden: false, groupBy: 'project', launch: {} }
+const VIEW_DEFAULTS = { source: 'dsh', selected: {}, query: '', expanded: {}, showArchived: false, groupBy: 'project', launch: {} }
 const EMPTY_HISTORY = { cursor: null, tailCursor: null, olderCount: 0, hasEarlier: false, historyPartial: false, olderLoading: false, olderError: null }
 
 function emptyBucket() {
-  return { list: [], workspaces: [], workspaceOrder: [], active: {}, loaded: false, loading: false, error: null, at: 0 }
+  return { list: [], workspaces: [], workspaceOrder: [], workspaceNames: {}, active: {}, loaded: false, loading: false, error: null, at: 0 }
 }
 
 function transcriptKey(provider, sessionId) {
@@ -42,6 +42,8 @@ export class AgentCliController {
     // Rehydration replaces the state wholesale, so a view persisted by an
     // older version can lack keys added since; fill them before anything reads.
     this.view.update(d => {
+      if (d.showArchived === undefined && d.showHidden !== undefined) d.showArchived = d.showHidden === true
+      delete d.showHidden
       for (const key of Object.keys(VIEW_DEFAULTS)) if (d[key] === undefined) d[key] = structuredClone(VIEW_DEFAULTS[key])
       if (!SOURCES.includes(d.source)) d.source = 'dsh'
     })
@@ -225,6 +227,7 @@ export class AgentCliController {
         bucket.list = answer.sessions
         bucket.workspaces = answer.workspaces ?? []
         bucket.workspaceOrder = answer.workspaceOrder ?? []
+        bucket.workspaceNames = answer.workspaceNames ?? {}
         bucket.error = null
       } else bucket.error = answer.error
     })
@@ -289,8 +292,8 @@ export class AgentCliController {
     this.view.update(d => { d.groupBy = groupBy })
   }
 
-  setShowHidden(showHidden) {
-    this.view.update(d => { d.showHidden = showHidden })
+  setShowArchived(showArchived) {
+    this.view.update(d => { d.showArchived = showArchived })
   }
 
   async loadEarlier() {
@@ -649,6 +652,15 @@ export class AgentCliController {
     } else if (op === 'archive' || op === 'delete') {
       void this.open(provider, null, { cwd })
       void this.refreshSessions(provider)
+    } else if (op === 'unarchive') {
+      this.sessions.update(d => {
+        const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
+        if (row !== undefined) row.archived = false
+      })
+      this.transcript.update(d => {
+        if (d.provider === provider && d.session?.id === sessionId) d.session = { ...d.session, archived: false }
+      })
+      void this.refreshSessions(provider)
     } else if (op === 'cd' && answer.cwd !== undefined) {
       this.transcript.update(d => {
         if (d.session !== null) d.session = { ...d.session, cwd: answer.cwd }
@@ -761,33 +773,46 @@ export class AgentCliController {
     return answer
   }
 
-  async rename(provider, sessionId, title) {
-    const answer = await this.call('renameSession', provider, sessionId, title)
-    if (answer.ok) {
+  async renameWorkspace(provider, path, name) {
+    const answer = await this.call('renameWorkspace', provider, path, name)
+    if (answer.ok && !this.disposed) {
       this.sessions.update(d => {
-        const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
-        if (row !== undefined) {
-          row.title = title
-          row.renamed = title !== ''
-        }
-      })
-      this.transcript.update(d => {
-        if (d.provider !== provider) return
-        if (d.session?.id === sessionId) d.session.title = title
-        if (d.rootId === sessionId) d.rootTitle = title
+        const bucket = d.byProvider[provider] ??= emptyBucket()
+        bucket.workspaceNames = answer.workspaceNames ?? { ...bucket.workspaceNames, [path]: name }
       })
     }
     return answer
   }
 
-  async hide(provider, sessionId, hidden) {
-    const answer = await this.call('hideSession', provider, sessionId, hidden)
+  async rename(provider, sessionId, title) {
+    const answer = await this.call('renameSession', provider, sessionId, title)
     if (answer.ok) {
+      const value = typeof answer.title === 'string' && answer.title !== '' ? answer.title : title
       this.sessions.update(d => {
         const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
-        if (row !== undefined) row.hidden = hidden
+        if (row !== undefined) row.title = value
+      })
+      this.transcript.update(d => {
+        if (d.provider !== provider) return
+        if (d.session?.id === sessionId) d.session.title = value
+        if (d.rootId === sessionId) d.rootTitle = value
       })
     }
+    return answer
+  }
+
+  async archive(provider, sessionId, cwd, archived) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    const answer = await this.call('commandSession', provider, sessionId, cwd ?? '', archived ? 'archive' : 'unarchive', undefined)
+    if (!answer.ok || this.disposed) return answer
+    this.sessions.update(d => {
+      const row = d.byProvider[provider]?.list.find(item => item.id === sessionId)
+      if (row !== undefined) row.archived = archived
+    })
+    this.transcript.update(d => {
+      if (d.provider === provider && d.session?.id === sessionId) d.session = { ...d.session, archived }
+    })
+    void this.refreshSessions(provider)
     return answer
   }
 

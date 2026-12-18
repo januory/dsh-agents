@@ -60,6 +60,11 @@ export function basename(path) {
   return at === -1 ? trimmed : trimmed.slice(at + 1)
 }
 
+export function workspaceName(path, names) {
+  const custom = names !== null && typeof names === 'object' ? names[path] : undefined
+  return typeof custom === 'string' && custom !== '' ? custom : basename(path)
+}
+
 export function modeLabel(mode, t) {
   if (mode === '') return t('options.default')
   return Object.hasOwn(ZH, `mode.${mode}`) ? t(`mode.${mode}`) : mode

@@ -7,10 +7,11 @@ import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
-import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
+import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceNames, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
 import { expandHome } from './providers/cli.js'
+import { renameWorkspaceInState } from './workspaces.js'
 
 export const name = 'dsh-agents'
 
@@ -145,10 +146,15 @@ export function apply(ctx, config) {
         const provider = registry.get(providerId)
         const state = readState()
         const held = new Set(provider.heldSessions === undefined ? [] : await provider.heldSessions())
-        const named = id => { const title = state.sessions?.[overlayKey(providerId, id)]?.title; return typeof title === 'string' && title !== '' }
-        const sessions = (await provider.listSessions({ keep: named })).map(summary => ({ ...applyOverlay(summary, state), owned: held.has(summary.id) }))
+        const sessions = (await provider.listSessions()).map(summary => ({ ...applyOverlay(summary, state), owned: held.has(summary.id) }))
         sessions.sort((a, b) => b.updatedAt - a.updatedAt)
-        return { ok: true, sessions, workspaces: providerWorkspaces(state, providerId), workspaceOrder: providerWorkspaceOrder(state, providerId) }
+        return {
+          ok: true,
+          sessions,
+          workspaces: providerWorkspaces(state, providerId),
+          workspaceOrder: providerWorkspaceOrder(state, providerId),
+          workspaceNames: providerWorkspaceNames(state, providerId),
+        }
       } catch (error) {
         return failure(error)
       }
@@ -451,35 +457,19 @@ export function apply(ctx, config) {
         return failure(error)
       }
     },
-    renameSession(providerId, sessionId, title) {
+    async renameSession(providerId, sessionId, title) {
       try {
-        registry.get(providerId)
+        const provider = registry.get(providerId)
         if (typeof title !== 'string') throw new Error('agent-cli: title must be a string')
-        const state = readState()
-        const key = overlayKey(providerId, sessionId)
-        const entry = { ...(state.sessions[key] ?? {}) }
-        if (title.trim() === '') delete entry.title
-        else entry.title = title.trim()
-        state.sessions[key] = entry
-        writeState(state)
-        return { ok: true }
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error('agent-cli: renaming a session needs a session')
+        if (typeof provider.renameSession !== 'function') {
+          const error = new Error(`agent-cli: ${providerId} cannot rename sessions`)
+          error.code = 'unsupported'
+          throw error
+        }
+        return { ok: true, ...(await provider.renameSession(sessionId, title)) }
       } catch (error) {
-        return failure(error)
-      }
-    },
-    hideSession(providerId, sessionId, hidden) {
-      try {
-        registry.get(providerId)
-        const state = readState()
-        const key = overlayKey(providerId, sessionId)
-        const entry = { ...(state.sessions[key] ?? {}) }
-        if (hidden === true) entry.hidden = true
-        else delete entry.hidden
-        state.sessions[key] = entry
-        writeState(state)
-        return { ok: true }
-      } catch (error) {
-        return failure(error)
+        return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
       }
     },
     markSessionRead(providerId, sessionId) {
@@ -532,6 +522,22 @@ export function apply(ctx, config) {
         return { ok: true, workspaceOrder: state.workspaceOrder[providerId] }
       } catch (error) {
         return failure(error)
+      }
+    },
+    async renameWorkspace(providerId, path, name) {
+      try {
+        const provider = registry.get(providerId)
+        const state = readState()
+        const result = await renameWorkspaceInState(state, providerId, path, name, async () => {
+          const sessions = typeof provider.listSessions === 'function'
+            ? await provider.listSessions().catch(() => [])
+            : []
+          return sessions.map(row => row.cwd)
+        })
+        if (result.changed) writeState(state)
+        return { ok: true, name: result.title, workspaceNames: result.names }
+      } catch (error) {
+        return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
       }
     },
     /**

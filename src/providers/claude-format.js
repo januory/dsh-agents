@@ -85,6 +85,26 @@ export function isClaudePrompt(record, includeSidechain = false) {
   return taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)
 }
 
+// Native archive semantics treat a human prompt sent after the archive mark as
+// unarchived, including queued prompt attachments.
+function promptTimeOf(record, includeSidechain = false) {
+  if (!includeSidechain && record.isSidechain === true) return undefined
+  if (record.type === 'user') {
+    if (record.origin !== undefined && record.origin?.kind !== 'human') return undefined
+    if (!isClaudePrompt(record, includeSidechain)) return undefined
+  } else if (record.type === 'attachment' && record.attachment?.type === 'queued_command') {
+    if (record.isMeta === true) return undefined
+    if (record.attachment.origin !== undefined && record.attachment.origin?.kind !== 'human') return undefined
+    const prompt = record.attachment.prompt
+    const text = typeof prompt === 'string' ? prompt : Array.isArray(prompt) ? prompt.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
+    const hasImage = Array.isArray(prompt) && prompt.some(block => block.type === 'image' || block.type === 'document')
+    if (text.trim() === '' && !hasImage) return undefined
+  } else return undefined
+  if (typeof record.timestamp !== 'string') return undefined
+  const time = Date.parse(record.timestamp)
+  return Number.isFinite(time) ? time : undefined
+}
+
 /**
  * Fold Claude Code JSONL records into normalized transcript items. Each
  * assistant record carries one content block; tool results arrive as user
@@ -236,16 +256,19 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
 /**
  * Session summary from the head and tail of a transcript file. Title records
  * are rewritten after every turn, so the last one in the tail is current.
- * @param {{ path: string, id: string, head: object[], tail: object[], size: number, mtimeMs: number, customTitle?: string, live?: object, includeSidechain?: boolean }} input
+ * @param {{ path: string, id: string, head: object[], tail: object[], size: number, mtimeMs: number, customTitle?: string, live?: object, includeSidechain?: boolean, archivedAt?: number }} input
  * @returns {import('../registry.js').SessionSummary}
  */
-export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTitle, live, includeSidechain = false }) {
+export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTitle, live, includeSidechain = false, archivedAt }) {
   const all = [...head, ...tail]
   let cwd, gitBranch, model, createdAt, lastTs, firstUser = ''
   let aiTitle = ''
   let fileTitle = ''
   let messages = 0
+  let lastPromptAt
   for (const record of all) {
+    const promptAt = promptTimeOf(record, includeSidechain)
+    if (promptAt !== undefined) lastPromptAt = Math.max(lastPromptAt ?? promptAt, promptAt)
     if (typeof record.cwd === 'string' && cwd === undefined) cwd = record.cwd
     if (typeof record.gitBranch === 'string' && record.gitBranch !== '' && gitBranch === undefined) gitBranch = record.gitBranch
     const time = ts(record.timestamp)
@@ -266,6 +289,7 @@ export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTit
   }
   const title = (customTitle ?? fileTitle) || aiTitle || firstUser.split('\n')[0].slice(0, 80)
   const liveName = live && typeof live.name === 'string' && live.nameSource !== 'auto' ? live.name : ''
+  const archived = Number.isFinite(archivedAt) && !(lastPromptAt !== undefined && lastPromptAt > archivedAt)
   return {
     provider: 'claude',
     id,
@@ -276,6 +300,7 @@ export function summarizeClaude({ path, id, head, tail, size, mtimeMs, customTit
     createdAt: createdAt ?? mtimeMs,
     updatedAt: Math.max(lastTs ?? 0, mtimeMs),
     messageCount: messages,
+    archived,
     path,
     size,
     live: live ? { pid: live.pid, status: live.status, waitingFor: live.waitingFor, entrypoint: live.entrypoint, kind: live.kind } : undefined,
