@@ -228,6 +228,8 @@ test('codex items map to the normalized model', () => {
   assert.equal(mcp.status, 'error')
   assert.equal(mcp.output, 'bad')
   assert.equal(codexItemToEvent({ type: 'sleep', id: 'x' }, 1, true), undefined)
+  assert.equal(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, false), undefined)
+  assert.deepEqual(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, true), { id: 'c', type: 'turn', ts: 1, phase: 'end', reason: 'compact' })
   assert.equal(codexItemToEvent({ type: 'futureThing', id: 'x' }, 1, true).name, 'futureThing')
 })
 
@@ -346,6 +348,14 @@ test('a codex turn becomes boundary markers plus ordered items with duration and
   const running = codexTurnToEvents({ id: 'turn-d', status: 'inProgress', startedAt: 40, items: [] }, 0)
   assert.equal(running.some(event => event.type === 'turn-end'), false)
   assert.equal(running[0].startedAt, 40000)
+
+  const manual = codexTurnToEvents({ id: 'turn-m', status: 'completed', startedAt: 50, completedAt: 60, items: [{ type: 'contextCompaction', id: 'c1', startedAtMs: 51000, completedAtMs: 60000 }] }, 0)
+  assert.equal(content(manual).find(event => event.reason === 'compact').manual, true)
+  const auto = codexTurnToEvents({ id: 'turn-u', status: 'completed', startedAt: 70, completedAt: 80, items: [
+    { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'go' }], startedAtMs: 70000 },
+    { type: 'contextCompaction', id: 'c2', startedAtMs: 75000, completedAtMs: 79000 },
+  ] }, 0)
+  assert.equal(content(auto).find(event => event.reason === 'compact').manual, undefined)
 })
 
 test('claude user prompts open turns and turn_duration closes them', () => {

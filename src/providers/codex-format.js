@@ -242,7 +242,7 @@ export function codexItemToEvent(item, ts, done) {
     case 'plan':
       return { id, type: 'assistant', ts, text: item.text ?? '', done }
     case 'contextCompaction':
-      return { id, type: 'turn', ts, phase: 'end', reason: 'compact' }
+      return done ? { id, type: 'turn', ts, phase: 'end', reason: 'compact' } : undefined
     case 'collabAgentToolCall':
       return { id, type: 'tool', ts, name: item.tool ?? 'agent', input: { prompt: item.prompt, receivers: item.receiverThreadIds }, status: done ? toolStatus(item.status) : 'running' }
     case 'subAgentActivity':
@@ -297,6 +297,8 @@ export function codexTurnToEvents(turn, base) {
   const startedAt = typeof turn.startedAt === 'number' ? Math.round(turn.startedAt * 1000) : undefined
   const endedAt = typeof turn.completedAt === 'number' ? Math.round(turn.completedAt * 1000) : undefined
   const itemBase = startedAt ?? base
+  const items = turn.items ?? []
+  const manualCompaction = items.length > 0 && items.every(item => item.type === 'contextCompaction')
   const events = [{
     id: `turn:${turnId}:start`,
     type: 'turn-start',
@@ -305,11 +307,11 @@ export function codexTurnToEvents(turn, base) {
     ...(startedAt === undefined ? {} : { startedAt }),
   }]
   let lastTs = startedAt ?? itemBase
-  for (const item of orderCodexItems(turn.items ?? [], itemBase)) {
+  for (const item of orderCodexItems(items, itemBase)) {
     const stamp = codexItemStamp(item, itemBase)
     const event = codexItemToEvent(item, stamp, true)
     if (event === undefined) continue
-    events.push(event)
+    events.push(manualCompaction && event.type === 'turn' && event.reason === 'compact' ? { ...event, manual: true } : event)
     if (Number.isFinite(stamp)) lastTs = Math.max(lastTs, stamp)
   }
   if (turn.status !== 'inProgress') {

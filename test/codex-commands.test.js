@@ -53,7 +53,8 @@ test('compact resumes without overrides and renders the compaction item', async 
   try {
     const { turnId } = await s.turns.compact(s.provider, 'th1')
     const poll = await waitDone(s.turns, turnId)
-    assert.ok(poll.events.some(e => e.type === 'turn' && e.reason === 'compact'))
+    const compaction = poll.events.find(e => e.type === 'turn' && e.reason === 'compact')
+    assert.equal(compaction.manual, true)
     const requests = s.requests()
     const resume = requests.findIndex(r => r.method === 'thread/resume')
     const compact = requests.findIndex(r => r.method === 'thread/compact/start')

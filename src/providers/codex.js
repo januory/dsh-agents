@@ -326,7 +326,7 @@ export function createCodexProvider(config) {
 
   // Compaction and goal-set run as server-side turns; track them like a turn but
   // without approvals or steering, which neither command accepts.
-  async function commandTurn(threadId, sink, start) {
+  async function commandTurn(threadId, sink, start, options = {}) {
     const rpc = await ensure()
     // Turns unsubscribe on finish; compact/goal turns do not re-subscribe by themselves.
     await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
@@ -356,8 +356,9 @@ export function createCodexProvider(config) {
         switch (method) {
           case 'item/started':
           case 'item/completed': {
-            const event = codexItemToEvent(params.item, Date.now(), method === 'item/completed')
-            if (event === undefined) return
+            const mapped = codexItemToEvent(params.item, Date.now(), method === 'item/completed')
+            if (mapped === undefined) return
+            const event = options.manualCompact === true && mapped.type === 'turn' && mapped.reason === 'compact' ? { ...mapped, manual: true } : mapped
             const previous = items.get(event.id)
             const merged = previous === undefined ? event : { ...previous, ...event }
             items.set(event.id, merged)
@@ -697,7 +698,7 @@ export function createCodexProvider(config) {
     },
 
     compact(sessionId, sink) {
-      return commandTurn(sessionId, sink, rpc => rpc.request('thread/compact/start', { threadId: sessionId }, { timeoutMs: 60_000 }))
+      return commandTurn(sessionId, sink, rpc => rpc.request('thread/compact/start', { threadId: sessionId }, { timeoutMs: 60_000 }), { manualCompact: true })
     },
 
     review(sessionId, target, sink) {

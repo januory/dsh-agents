@@ -159,14 +159,20 @@ rl.on('line', line => {
         notify('turn/completed', { threadId: params.threadId, turn: { id: 't-goal', status: 'completed' } })
       }, 50)
       return
-    case 'thread/compact/start':
+    case 'thread/compact/start': {
+      const item = { type: 'contextCompaction', id: 'c1' }
+      threads.get(params.threadId)?.items.push(item)
       reply(id, {})
       setTimeout(() => {
         notify('turn/started', { threadId: params.threadId, turn: { id: 't-compact', status: 'inProgress' } })
-        notify('item/completed', { threadId: params.threadId, item: { type: 'contextCompaction', id: 'c1' } })
+        notify('item/started', { threadId: params.threadId, item })
+      }, 20)
+      setTimeout(() => {
+        notify('item/completed', { threadId: params.threadId, item })
         notify('turn/completed', { threadId: params.threadId, turn: { id: 't-compact', status: 'completed' } })
-      }, 50)
+      }, 60)
       return
+    }
     case 'turn/interrupt':
       reply(id, {})
       notify('turn/completed', { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } })
