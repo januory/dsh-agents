@@ -1749,6 +1749,13 @@ await step('sidebar-start-chip', async () => {
   await entry.click()
   await ourSidebar().locator('[data-mcp-view]').waitFor({ timeout: 15_000 })
   if (await ourSidebar().locator('[data-sidebar-guide]').count() !== 0) throw new Error('picking the MCP door should replace the start tab')
+  const add = ourSidebar().locator('[data-dockkit-add-tab]')
+  if (await add.count() !== 1) throw new Error('the MCP tab should offer a new-tab button')
+  await add.click()
+  await ourSidebar().locator('[data-sidebar-guide]').waitFor({ timeout: 5000 })
+  if (await ourSidebar().locator('[data-sidebar-right-tab]').count() !== 2) throw new Error('the new-tab button should append a Start tab')
+  if (await add.count() !== 0) throw new Error('a pane holding a Start tab should hide the new-tab button')
+  await page.evaluate(() => localStorage.removeItem('dsh.agents.sidebar.v1'))
 })
 
 await step('vscode-tab', async () => {

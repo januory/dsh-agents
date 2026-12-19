@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileTypeIcon, IconAgentsOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FileTypeIcon, IconAgentsOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconPanelLeftOutlineRegular, IconPlusOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SIDEBAR_AUTO_FULLSCREEN, SIDEBAR_KEY_STEP, TAB_TYPES, clampWidth } from './sidebar.js'
 import { CompactionSummary } from './CompactionSummary.jsx'
@@ -67,6 +67,7 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
   const autoFullscreen = viewport < SIDEBAR_AUTO_FULLSCREEN
   const fullscreen = autoFullscreen || mode === 'fullscreen'
   const active = tabs.find(tab => tab.id === activeTab) ?? tabs[0]
+  const hasGuide = tabs.some(tab => tab.kind === 'guide')
 
   const startResize = event => {
     event.preventDefault()
@@ -142,6 +143,13 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
                 )
               })}
             </div>
+            {!hasGuide && (
+              <Tooltip label={t('sidebar.addTab')} side="bottom" delayMs={500}>
+                <button type="button" className={css.addTab} aria-label={t('sidebar.addTab')} data-dockkit-add-tab="pane1" onClick={event => { event.stopPropagation(); actions.addTab(sessionKey, 'guide') }}>
+                  <IconPlusOutlineRegular size={14} />
+                </button>
+              </Tooltip>
+            )}
             <div className={css.stripFill} />
             <div className={css.stripChrome}>
               <Tooltip label={t(fullscreen ? 'sidebar.exitFullscreen' : 'sidebar.toFullscreen')} side="bottom" delayMs={500}>
