@@ -110,15 +110,15 @@ function background(text) {
   const outputFile = join(dir, `${taskId}.output`)
   assistant([{ type: 'tool_use', id: toolId, name: agent ? 'Agent' : 'Bash', input }])
   toolResult(toolId, `Background task started with ID: ${taskId}. Output is being written to: ${outputFile}.`)
-  result(agent ? 'AGENT_STARTED' : 'STARTED')
-  setTimeout(() => out({ type: 'system', subtype: 'task_started', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, task_type: agent ? 'agent' : 'bash', is_backgrounded: true }), 100)
-  setTimeout(() => out({ type: 'system', subtype: 'task_progress', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, usage: { total_tokens: agent ? 1234 : 0, tool_uses: agent ? 3 : 1, duration_ms: 300 }, last_tool_name: agent ? 'Glob' : 'Bash' }), 250)
   if (agent) {
     writeSubagentFile('ag1', 'count files', '3 files')
     writeSubagentMeta('ag1', { description: 'list files', toolUseId: toolId, spawnDepth: 1, finished: false, launchedWithDefaults: true, isBuiltIn: true })
     writeSubagentFile('ag1nested', 'nested check', 'nested ok')
     writeSubagentMeta('ag1nested', { parentAgentId: 'ag1', description: 'nested check', toolUseId: 'toolu_nested_ag', spawnDepth: 2, finished: true })
   }
+  result(agent ? 'AGENT_STARTED' : 'STARTED')
+  setTimeout(() => out({ type: 'system', subtype: 'task_started', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, task_type: agent ? 'agent' : 'bash', is_backgrounded: true }), 100)
+  setTimeout(() => out({ type: 'system', subtype: 'task_progress', task_id: taskId, tool_use_id: toolId, description: agent ? 'Running …' : input.description, subagent_type: agent ? 'Explore' : undefined, usage: { total_tokens: agent ? 1234 : 0, tool_uses: agent ? 3 : 1, duration_ms: 300 }, last_tool_name: agent ? 'Glob' : 'Bash' }), 250)
   const timer = setTimeout(() => {
     pendingTasks.delete(taskId)
     writeFileSync(outputFile, agent ? '3 files\n' : 'BG_DONE\n')
