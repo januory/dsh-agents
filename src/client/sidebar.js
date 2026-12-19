@@ -8,6 +8,7 @@ export const SIDEBAR_AUTO_FULLSCREEN = 768
 export const TAB_TYPES = [
   { kind: 'guide', titleKey: 'sidebar.tab.guide', icon: 'compass' },
   { kind: 'mcp', titleKey: 'sidebar.tab.mcp', icon: 'mcp', descriptionKey: 'mcp.guideDescription' },
+  { kind: 'vscode', titleKey: 'sidebar.tab.vscode', icon: 'code', descriptionKey: 'vscode.guideDescription' },
   // Reached from a compaction row, so the Start page never offers it.
   { kind: 'compaction', titleKey: 'sidebar.tab.compaction', icon: 'compact', entry: false },
   { kind: 'subagentchat', titleKey: 'subagent.sidebar.chat', icon: 'agent', entry: false },

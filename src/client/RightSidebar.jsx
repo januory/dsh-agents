@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileTypeIcon, IconAgentsOutlineRegular, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FileTypeIcon, IconAgentsOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SIDEBAR_AUTO_FULLSCREEN, SIDEBAR_KEY_STEP, TAB_TYPES, clampWidth } from './sidebar.js'
 import { CompactionSummary } from './CompactionSummary.jsx'
 import { McpPanel } from './McpPanel.jsx'
+import { VscodePanel } from './VscodePanel.jsx'
 import { SubagentChat } from './SubagentChat.jsx'
 import { describeSubagent } from './subagents.js'
 import css from './RightSidebar.module.css'
@@ -47,9 +48,9 @@ function McpGlyph({ size = 16, className }) {
 // dsh's compaction summary tab is a Markdown document, so it wears the Markdown file icon.
 const MarkdownTabGlyph = props => <FileTypeIcon kind="markdown" {...props} />
 
-const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph, compact: MarkdownTabGlyph, agent: IconAgentsOutlineRegular }
+const TAB_ICONS = { compass: CompassGlyph, mcp: McpGlyph, code: IconCodeOutlineRegular, compact: MarkdownTabGlyph, agent: IconAgentsOutlineRegular }
 
-export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp, compactionSummary, rootId, subagents, loadSubagentTranscript, transcriptPolicy }) {
+export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, sessionId, cwd, mcp, compactionSummary, rootId, subagents, loadSubagentTranscript, transcriptPolicy, vscodeAvailable = false }) {
   const surface = useSidebar(s => s.bySession[sessionKey])
   const [viewport, setViewport] = useState(() => window.innerWidth)
   const drag = useRef(null)
@@ -59,7 +60,9 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
     return () => window.removeEventListener('resize', onResize)
   }, [])
   if (surface === undefined) return null
-  const { expanded, mode, tabs, activeTab } = surface
+  const { expanded, mode, activeTab } = surface
+  const visible = vscodeAvailable ? surface.tabs : surface.tabs.filter(tab => tab.kind !== 'vscode')
+  const tabs = visible.length > 0 ? visible : [{ id: 'guide', kind: 'guide' }]
   const width = clampWidth(surface.width, viewport)
   const autoFullscreen = viewport < SIDEBAR_AUTO_FULLSCREEN
   const fullscreen = autoFullscreen || mode === 'fullscreen'
@@ -158,7 +161,7 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
               ? (
                 <div className={css.guide} data-sidebar-guide>
                   <span className={css.hero} aria-hidden="true"><CompassGlyph size={56} /></span>
-                  {TAB_TYPES.filter(type => type.kind !== 'guide' && type.entry !== false).map(type => {
+                  {TAB_TYPES.filter(type => type.kind !== 'guide' && type.entry !== false && (type.kind !== 'vscode' || vscodeAvailable)).map(type => {
                     const Icon = TAB_ICONS[type.icon] ?? CompassGlyph
                     return (
                       <div key={type.kind} className={css.entryCell}>
@@ -176,6 +179,8 @@ export function RightSidebar({ sessionKey, useSidebar, actions, t, provider, ses
               )
               : active.kind === 'mcp'
                 ? <McpPanel key={sessionKey} provider={provider} sessionId={sessionId} cwd={cwd} mcp={mcp} t={t} />
+                : active.kind === 'vscode'
+                  ? <VscodePanel key={sessionKey} cwd={cwd} t={t} />
                 : active.kind === 'compaction'
                   ? <CompactionSummary key={`${sessionKey}:${active.data?.id ?? ''}`} provider={provider} sessionId={sessionId} boundaryId={active.data?.id} summary={compactionSummary} t={t} />
                   : active.kind === 'subagentchat'

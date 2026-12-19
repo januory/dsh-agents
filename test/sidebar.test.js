@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SIDEBAR_MIN, addTab, clampWidth, closeTab, defaultWidth, focusTab, openKind, openSession,
+  SIDEBAR_MIN, TAB_TYPES, addTab, clampWidth, closeTab, defaultWidth, focusTab, openKind, openSession,
   sanitizeSession, seedSession, setExpanded, setMode, setWidth, toggleExpanded, toggleFullscreen,
 } from '../src/client/sidebar.js'
 
@@ -81,6 +81,16 @@ test('the start doorway opens a type in the guide tab place', () => {
   state = openKind(state, 'k', 'mcp')
   assert.equal(state.bySession.k.activeTab, mcpId)
   assert.ok(!state.bySession.k.tabs.some(t => t.id === guideId))
+})
+
+test('the start doorway offers VS Code as a tab type', () => {
+  const type = TAB_TYPES.find(item => item.kind === 'vscode')
+  assert.ok(type)
+  assert.equal(type.entry, undefined)
+  let state = openSession(empty, 'k', 1000)
+  state = openKind(state, 'k', 'vscode')
+  assert.equal(state.bySession.k.tabs.length, 1)
+  assert.equal(state.bySession.k.tabs[0].kind, 'vscode')
 })
 
 test('a compaction tab keeps its boundary id and one boundary keeps one tab', () => {

@@ -1,3 +1,4 @@
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { INVOCATIONS, NAMESPACE, PACKAGE, unwrap } from '../remote.js'
 import { AgentCliController } from './controller.js'
 import { TranscriptPrefs } from './transcript-prefs.js'
@@ -25,6 +26,22 @@ export function apply(ctx) {
     }
   })
   const transcriptPrefs = new TranscriptPrefs()
+  const vscode = createSnapshotStore({ available: false })
+  ctx.inject(['sidebarRightTabs'], scope => {
+    const tabs = scope.sidebarRightTabs
+    const sync = () => {
+      const available = tabs.get('vscode')?.id === '@januory/dsh-vscode'
+      vscode.update(d => { d.available = available })
+    }
+    scope.effect(() => {
+      sync()
+      const unsubscribe = tabs.subscribe(sync)
+      return () => {
+        unsubscribe()
+        vscode.update(d => { d.available = false })
+      }
+    }, 'dsh-agents: vscode availability')
+  })
   ctx.inject(['configForms'], scope => {
     transcriptPrefs.attach(scope.configForms.get('ui-chat'))
     scope.effect(() => () => { transcriptPrefs.detach() })
@@ -46,6 +63,7 @@ export function apply(ctx) {
     agentSessions: controller.sessions,
     agentTranscript: controller.transcript,
     agentTranscriptPolicy: transcriptPrefs.policy,
+    agentVscode: vscode,
     agentHost: host,
     agentSettings: controller.settings,
     agentModels: controller.models,

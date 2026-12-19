@@ -1751,6 +1751,33 @@ await step('sidebar-start-chip', async () => {
   if (await ourSidebar().locator('[data-sidebar-guide]').count() !== 0) throw new Error('picking the MCP door should replace the start tab')
 })
 
+await step('vscode-tab', async () => {
+  await ensureConversation()
+  await expandSidebar()
+  if (await ourSidebar().locator('[data-sidebar-guide]').count() === 0) {
+    const start = ourSidebar().locator('[data-sidebar-right-tab]').filter({ hasText: /开始|Start/ })
+    if (await start.count() > 0) await start.first().click()
+    else await ourSidebar().locator('[data-sidebar-right-tab] button').first().click()
+  }
+  await ourSidebar().locator('[data-sidebar-guide]').waitFor({ timeout: 5000 })
+  const door = ourSidebar().locator('[data-sidebar-guide-entry="vscode"]')
+  if (await door.count() === 0) {
+    console.log('  VS Code host plugin unavailable; door hidden')
+    await page.evaluate(() => localStorage.removeItem('dsh.agents.sidebar.v1'))
+    return
+  }
+  await door.click()
+  await ourSidebar().locator('[data-vscode]').waitFor({ timeout: 5000 })
+  await page.waitForFunction(() => {
+    const root = document.querySelector('[data-dag-sidebar-right] [data-vscode]')
+    return root !== null && root.getAttribute('data-vscode-state') === 'ready'
+  }, null, { timeout: 180_000 })
+  const src = await ourSidebar().locator('[data-vscode-frame]').getAttribute('src')
+  if (!src?.startsWith('/__vscode__/')) throw new Error(`VS Code iframe source is not proxied: ${src}`)
+  await page.evaluate(() => localStorage.removeItem('dsh.agents.sidebar.v1'))
+  await shot('ui-12e-vscode')
+})
+
 await step('mcp-tab', async () => {
   await ensureConversation()
   await openMcpTab()
