@@ -411,6 +411,29 @@ function buildTurn(raw, key, policy, deferred) {
     }
   }
   flush(closed)
+  const turnError = closed && typeof raw.error === 'string' ? raw.error.trim() : ''
+  if (turnError !== '') {
+    let matched = false
+    for (const entry of entries) {
+      if (entry.kind !== 'error' || String(entry.event.message ?? '').trim() !== turnError) continue
+      entry.event = { ...entry.event, turnError: true }
+      matched = true
+    }
+    if (!matched) {
+      entries.push({
+        kind: 'error',
+        key: `turn-error:${key}`,
+        foldable: false,
+        event: {
+          id: `turn-error:${key}`,
+          type: 'error',
+          ts: raw.endedAt ?? lastEventTs(raw) ?? raw.startedAt ?? 0,
+          message: raw.error,
+          turnError: true,
+        },
+      })
+    }
+  }
   let finalIndex = -1
   for (let index = 0; index < entries.length; index++) {
     if (entries[index].kind === 'reply' && entries[index].final) { finalIndex = index; break }

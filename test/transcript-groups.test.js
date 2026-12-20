@@ -147,6 +147,25 @@ test('running, stopped and failed turns stay open and carry their status', () =>
   assert.equal(failed.canCollapse, false)
 })
 
+test('failed turn errors stay as one visible row from turn-end or a matching error event', () => {
+  const loaded = buildTranscript([
+    start('t1', 1000), user('u1', 1100), end('t1', 2000, 'failed', 'usage limit'),
+  ], { policy: presentationPolicyFor('detailed') }).turns[0]
+  const loadedErrors = loaded.entries.filter(entry => entry.kind === 'error')
+  assert.equal(loadedErrors.length, 1)
+  assert.equal(loadedErrors[0].foldable, false)
+  assert.equal(loadedErrors[0].event.message, 'usage limit')
+  assert.equal(loadedErrors[0].event.turnError, true)
+
+  const live = buildTranscript([
+    start('t2', 1000), user('u2', 1100), { id: 'err1', type: 'error', ts: 1500, message: 'usage limit' }, end('t2', 2000, 'failed', 'usage limit'),
+  ], { policy: presentationPolicyFor('detailed') }).turns[0]
+  const liveErrors = live.entries.filter(entry => entry.kind === 'error')
+  assert.equal(liveErrors.length, 1)
+  assert.equal(liveErrors[0].event.id, 'err1')
+  assert.equal(liveErrors[0].event.turnError, true)
+})
+
 test('a loaded end without a start folds without a duration', () => {
   const turn = buildTranscript([
     tool('c1', 1200, 'Bash', { command: 'a' }),

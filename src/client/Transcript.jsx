@@ -303,6 +303,15 @@ function ErrorItem({ event }) {
   )
 }
 
+function TurnErrorItem({ message }) {
+  return (
+    <div className={cx(css.status, css.statusError)} role="status">
+      <StateDot state="error" />
+      <span className={css.statusText}>{message}</span>
+    </div>
+  )
+}
+
 /** dsh CompactionItem: a row that opens the checkpoint summary in the sidebar. */
 function CompactItem({ event, t, onOpenCompaction }) {
   return (
@@ -435,7 +444,7 @@ export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, o
     case 'tool': return <ToolItem event={event} t={t} task={task} />
     case 'approval': return <ApprovalItem event={event} t={t} onAnswer={onAnswer} />
     case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
-    case 'error': return <ErrorItem event={event} />
+    case 'error': return event.turnError === true ? <TurnErrorItem message={event.message} /> : <ErrorItem event={event} />
     case 'turn': return event.reason === 'compact' ? <CompactItem event={event} t={t} onOpenCompaction={onOpenCompaction} /> : null
     default: return null
   }
@@ -792,7 +801,7 @@ export function TurnStatus({ turn, name, source, t }) {
     )
   }
   if (turn.status === 'awaiting') return <div className={css.status}><StateDot state="warning" /><span>{t('row.awaiting')}</span></div>
-  if (turn.status === 'error') return <div className={cx(css.status, css.statusError)}><StateDot state="error" /><span>{turn.error ?? t('turn.error')}</span></div>
+  if (turn.status === 'error') return <div className={cx(css.status, css.statusError)}><StateDot state="error" /><span className={css.statusText}>{turn.error ?? t('turn.error')}</span></div>
   if (turn.status === 'cancelled') return <div className={css.status}><StateDot state="idle" /><span>{t('turn.cancelled')}</span></div>
   return null
 }

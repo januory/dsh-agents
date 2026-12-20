@@ -835,7 +835,21 @@
 }
 
 .statusError {
+  align-items: flex-start;
+  height: auto;
+  min-height: calc(28px + var(--dsh-content-font-delta, 0px));
+  padding: 3px 0;
   color: var(--dsw-alias-state-error-primary);
+}
+
+.statusError > :first-child {
+  margin-top: calc(6px + var(--dsh-content-font-delta, 0px) / 2);
+}
+
+.statusError > .statusText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (hover: hover) {

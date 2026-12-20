@@ -33,6 +33,20 @@ function useStickToBottom(dep) {
   return [ref, stick]
 }
 
+function latestTurnErrorRendered(events, turn) {
+  if (turn?.status !== 'error') return false
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event.type !== 'turn-end') continue
+    if (typeof event.error !== 'string' || event.error.trim() === '') return false
+    if (!Number.isFinite(turn.startedAt)) return false
+    const endedAt = Number.isFinite(event.endedAt) ? event.endedAt : event.ts
+    if (!Number.isFinite(endedAt)) return false
+    return endedAt >= turn.startedAt - 2000
+  }
+  return false
+}
+
 /**
  * The centre-column page for a foreign CLI session: transcript on top, the
  * composer below. It is a root main panel, so it carries no dsh session.
@@ -78,6 +92,7 @@ export function ConversationPage(props) {
   const busy = transcript.sending || (transcript.turn !== null && isLive(transcript.turn.status))
   const workspaces = useMemo(() => workspaceOptions(bucket), [bucket?.list, bucket?.workspaces])
   const last = transcript.events[transcript.events.length - 1]
+  const turnErrorRendered = latestTurnErrorRendered(transcript.events, transcript.turn)
   const [scrollRef, stickRef] = useStickToBottom(`${transcript.key}:${transcript.childId ?? ''}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
   const [overlay, setOverlay] = useState(null)
   const [newCwd, setNewCwd] = useState('')
@@ -408,7 +423,7 @@ export function ConversationPage(props) {
                           onLoadOlder={requestEarlier}
                         />
                       )}
-                  {!isChild && transcript.turn !== null && transcript.turn.status !== 'done' && (
+                  {!isChild && transcript.turn !== null && transcript.turn.status !== 'done' && !turnErrorRendered && (
                     <div className={css.statusRow}><TurnStatus turn={transcript.turn} name={name} source={source} t={t} /></div>
                   )}
                 </div>
