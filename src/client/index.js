@@ -98,6 +98,7 @@ export function apply(ctx) {
     reorderWorkspaces: (provider, paths) => controller.reorderWorkspaces(provider, paths),
     renameWorkspace: (provider, path, name) => controller.renameWorkspace(provider, path, name),
     loadEarlier: () => controller.loadEarlier(),
+    consumeEarlier: () => controller.consumeEarlier(),
     send: (provider, request) => controller.send(provider, request),
     cancel: () => controller.cancel(),
     answer: (requestId, decision) => controller.answer(requestId, decision),

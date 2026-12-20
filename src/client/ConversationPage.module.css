@@ -199,6 +199,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: clip;
+  overscroll-behavior-y: none;
   display: flex;
   flex-direction: column;
   margin-right: 2px;
@@ -206,6 +207,10 @@
   /* cqw resolves against the conversation column, not this scrollport. */
   --dag-content-width: clamp(680px, calc(100cqw * 0.64), 880px);
   --dag-composer-card-max: calc(var(--dag-content-width) + 32px);
+}
+
+.body[data-dag-following-tail] {
+  overflow-anchor: none;
 }
 
 /* dsh ChatView toBottom: floating return-to-tail control, hidden at the tail. */

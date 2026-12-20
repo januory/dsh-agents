@@ -602,7 +602,7 @@ function ProcessGroup({ group, open, onToggle, t, policy, renderEvent }) {
         <div ref={bodyRef} id={bodyId} className={bodyClass} data-step-process-body onScroll={onScroll}>
           <div ref={contentRef} className={css.groupContent} data-step-process-content>
             {group.events.map(event => (
-              <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)}>
+              <div key={event.id} className={css.flowItem} data-dag-flow={flowKind(event)} data-dag-paging-anchor="" data-dag-anchor-key={event.id}>
                 {renderEvent(event)}
               </div>
             ))}
@@ -650,7 +650,7 @@ function TurnProcessControl({ turn, open, canCollapse, onToggle, t }) {
   )
 }
 
-export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, older, onLoadOlder }) {
+export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, older, onLoadOlder, historyRef }) {
   const byTool = new Map()
   for (const task of tasks ?? []) if (task.toolUseId !== undefined) byTool.set(task.toolUseId, task)
   const resolved = policy ?? presentationPolicyFor('detailed')
@@ -722,7 +722,14 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
         if (grouped) {
           const groupOpen = manualGroups[entry.key] ?? false
           rows.push(
-            <div key={entry.key} className={css.flowItem} data-dag-flow="group" {...(afterControl ? { 'data-dag-after-control': '' } : {})}>
+            <div
+              key={entry.key}
+              className={css.flowItem}
+              data-dag-flow="group"
+              data-dag-anchor-key={entry.key}
+              data-dag-paging-anchor={groupOpen ? undefined : ''}
+              {...(afterControl ? { 'data-dag-after-control': '' } : {})}
+            >
               <ProcessGroup
                 group={entry}
                 open={groupOpen}
@@ -740,6 +747,8 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
                 key={event.id}
                 className={css.flowItem}
                 data-dag-flow={flowKind(event)}
+                data-dag-paging-anchor=""
+                data-dag-anchor-key={event.id}
                 {...(afterControl && memberIndex === 0 ? { 'data-dag-after-control': '' } : {})}
               >
                 {renderItem(event)}
@@ -750,7 +759,7 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
         continue
       }
       rows.push(
-        <div key={entry.key} className={css.flowItem} data-dag-flow={flowKind(entry.event)} {...(afterControl ? { 'data-dag-after-control': '' } : {})}>
+        <div key={entry.key} className={css.flowItem} data-dag-flow={flowKind(entry.event)} data-dag-paging-anchor="" data-dag-anchor-key={entry.key} {...(afterControl ? { 'data-dag-after-control': '' } : {})}>
           {renderItem(entry.event)}
         </div>,
       )
@@ -759,15 +768,18 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
   const olderState = older === undefined || !(older.hasMore || older.partial) ? null
     : !older.hasMore ? 'start'
       : older.loading ? 'loading'
-        : older.error !== null && older.error !== undefined ? 'error' : 'more'
+        : older.error !== null && older.error !== undefined ? 'error'
+          : older.inputHeld ? 'more'
+            : older.processing ? 'processing' : 'more'
   return (
     <div className={css.transcript}>
       {olderState !== null && (
-        <div className={css.older} data-dag-history={olderState}>
+        <div className={css.older} data-dag-history={olderState} ref={historyRef}>
           <button type="button" disabled={!older.hasMore} onClick={onLoadOlder}>
             {([
               ['more', t('page.loadOlder')],
               ['loading', t('page.loadingOlder')],
+              ['processing', t('page.processingOlder')],
               ['error', t('page.retryOlder')],
               ['start', t('page.historyStart')],
             ]).map(([state, label]) => (

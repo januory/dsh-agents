@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconChevronDownOutlineRegular, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon } from './SourceIcon.jsx'
@@ -14,24 +14,8 @@ import { SidebarExpandButton } from './SidebarExpandButton.jsx'
 import { isLive, workspaceOptions } from './controller.js'
 import { browserTitle, productTitleOf } from './document-title.js'
 import { SIDEBAR_AUTO_FULLSCREEN, clampWidth } from './sidebar.js'
+import { useTranscriptScroll } from './use-transcript-scroll.js'
 import css from './ConversationPage.module.css'
-
-function useStickToBottom(dep) {
-  const ref = useRef(null)
-  const stick = useRef(true)
-  useEffect(() => {
-    const el = ref.current
-    if (el === null) return
-    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [])
-  useEffect(() => {
-    const el = ref.current
-    if (el !== null && stick.current) el.scrollTop = el.scrollHeight
-  }, [dep])
-  return [ref, stick]
-}
 
 function latestTurnErrorRendered(events, turn) {
   if (turn?.status !== 'error') return false
@@ -52,7 +36,7 @@ function latestTurnErrorRendered(events, turn) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, consumeEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -93,30 +77,10 @@ export function ConversationPage(props) {
   const workspaces = useMemo(() => workspaceOptions(bucket), [bucket?.list, bucket?.workspaces])
   const last = transcript.events[transcript.events.length - 1]
   const turnErrorRendered = latestTurnErrorRendered(transcript.events, transcript.turn)
-  const [scrollRef, stickRef] = useStickToBottom(`${transcript.key}:${transcript.childId ?? ''}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`)
+  const contentToken = `${transcript.key}:${transcript.childId ?? ''}:${transcript.events.length}:${last?.text?.length ?? 0}:${last?.output?.length ?? 0}`
+  const { scrollRef, listRef, historyRef, atTail, historyProcessing, historyInputHeld, requestEarlier, returnToBottom } = useTranscriptScroll({ transcript, contentToken, loadEarlier, consumeEarlier })
   const [overlay, setOverlay] = useState(null)
   const [newCwd, setNewCwd] = useState('')
-  const [atTail, setAtTail] = useState(true)
-  const earlierAnchor = useRef(null)
-  const earlierActive = useRef(false)
-  const requestEarlier = () => {
-    if (earlierActive.current) return
-    const el = scrollRef.current
-    if (el === null || !transcript.hasEarlier || transcript.cursor === null) return
-    earlierActive.current = true
-    stickRef.current = false
-    earlierAnchor.current = { top: el.scrollTop, height: el.scrollHeight }
-    void Promise.resolve(loadEarlier()).finally(() => { earlierActive.current = false })
-  }
-  useLayoutEffect(() => {
-    const anchor = earlierAnchor.current
-    if (anchor === null || transcript.olderLoading) return
-    earlierAnchor.current = null
-    const el = scrollRef.current
-    if (el === null) return
-    const delta = el.scrollHeight - anchor.height
-    if (delta !== 0) el.scrollTop = anchor.top + delta
-  }, [transcript.events, transcript.olderLoading])
   useEffect(() => {
     if (!isNew) setNewCwd('')
   }, [isNew, source, session?.id])
@@ -384,12 +348,7 @@ export function ConversationPage(props) {
           <div
             className={css.body}
             ref={scrollRef}
-            onScroll={e => {
-              const el = e.currentTarget
-              const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < (seatRef.current?.offsetHeight ?? 0) + 48
-              setAtTail(nearBottom)
-              if (!nearBottom && transcript.hasEarlier && !transcript.olderLoading && transcript.olderError === null && el.scrollTop <= el.clientHeight * 2) requestEarlier()
-            }}
+            data-dag-following-tail={atTail ? '' : undefined}
           >
             {blank ? (
               <div className={css.hero}>
@@ -399,7 +358,7 @@ export function ConversationPage(props) {
               </div>
             ) : (
               <>
-                <div className={css.view}>
+                <div className={css.view} ref={listRef}>
                   {transcript.loading ? <div className={css.center}>{t('page.loading')}</div>
                     : transcript.error !== null && transcript.events.length === 0 ? <div className={cx(css.center, css.error)}>{t('page.error', { error: transcript.error })}</div>
                       : transcript.events.length === 0 && !transcript.hasEarlier ? (
@@ -419,8 +378,9 @@ export function ConversationPage(props) {
                           onQuestion={isChild ? undefined : answerQuestion}
                           onChoice={isChild ? undefined : text => send(source, { sessionId: session?.id, text, options: launch })}
                           onOpenCompaction={isChild ? undefined : openCompaction}
-                          older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, error: transcript.olderError }}
+                          older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, processing: historyProcessing, inputHeld: historyInputHeld, error: transcript.olderError }}
                           onLoadOlder={requestEarlier}
+                          historyRef={historyRef}
                         />
                       )}
                   {!isChild && transcript.turn !== null && transcript.turn.status !== 'done' && !turnErrorRendered && (
@@ -437,11 +397,7 @@ export function ConversationPage(props) {
                     className={css.toBottom}
                     style={{ bottom: (seatRef.current?.offsetHeight ?? 120) + 16 }}
                     aria-label={t('page.toBottom')}
-                    onClick={() => {
-                      const el = scrollRef.current
-                      if (el !== null) el.scrollTop = el.scrollHeight
-                      setAtTail(true)
-                    }}
+                    onClick={returnToBottom}
                   >
                     <IconChevronDownOutlineRegular size={16} />
                   </button>

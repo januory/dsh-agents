@@ -19,7 +19,7 @@ const TAIL_MAX_READS = 20
 export const SOURCES = ['dsh', 'claude', 'codex']
 
 const VIEW_DEFAULTS = { source: 'dsh', selected: {}, query: '', expanded: {}, showArchived: false, groupBy: 'project', launch: {} }
-const EMPTY_HISTORY = { cursor: null, tailCursor: null, olderCount: 0, hasEarlier: false, historyPartial: false, olderLoading: false, olderError: null }
+const EMPTY_HISTORY = { cursor: null, tailCursor: null, olderCount: 0, hasEarlier: false, historyPartial: false, olderLoading: false, olderError: null, historyStatus: 'idle' }
 
 function emptyBucket() {
   return { list: [], workspaces: [], workspaceOrder: [], workspaceNames: {}, active: {}, loaded: false, loading: false, error: null, at: 0 }
@@ -92,6 +92,7 @@ export class AgentCliController {
     this.polling = false
     this.turnId = undefined
     this.disposed = false
+    this.pendingOlder = null
     this.onVisibility = () => {
       if (document.visibilityState !== 'visible') return
       if (this.view.getSnapshot().source !== 'dsh') {
@@ -298,36 +299,65 @@ export class AgentCliController {
 
   async loadEarlier() {
     const state = this.transcript.getSnapshot()
-    if (state.provider === null || state.olderLoading) return
+    if (state.provider === null || state.olderLoading || state.historyStatus === 'pending') return
     if (state.childId === null ? state.session?.id === undefined : state.rootId === undefined || state.rootId === null) return
     if (!state.hasEarlier || state.cursor === null) return
     const key = state.key
     const childId = state.childId
     const seq = state.seq
     const cursor = state.cursor
-    this.transcript.update(d => { d.olderLoading = true; d.olderError = null })
+    this.transcript.update(d => { d.olderLoading = true; d.olderError = null; d.historyStatus = 'loading' })
     const answer = childId === null
       ? await this.call('transcript', state.provider, state.session.id, { before: cursor })
       : await this.call('subagentTranscript', state.provider, state.rootId, childId, { before: cursor })
     const snap = this.transcript.getSnapshot()
     if (this.disposed || snap.key !== key || snap.childId !== childId || snap.seq !== seq) return
     if (!answer.ok) {
-      this.transcript.update(d => { d.olderLoading = false; d.olderError = answer.error ?? 'error' })
+      this.transcript.update(d => { d.olderLoading = false; d.olderError = answer.error ?? 'error'; d.historyStatus = 'error' })
       return
     }
+    const page = Array.isArray(answer.events) ? answer.events : []
+    const next = answer.cursor ?? null
+    const hasEarlier = answer.hasEarlier === true && !(next !== null && next.offset === cursor.offset && next.aligned === cursor.aligned && page.length === 0)
+    this.pendingOlder = { key, childId, seq, cursor, page, next, hasEarlier }
+    let staged = false
     this.transcript.update(d => {
       if (d.cursor?.offset !== cursor.offset || d.cursor?.aligned !== cursor.aligned) return
-      const page = Array.isArray(answer.events) ? answer.events : []
-      const merged = mergePageEvents(page, d.events, d.olderCount)
+      d.olderLoading = false
+      d.historyStatus = 'pending'
+      staged = true
+    })
+    if (!staged) {
+      this.pendingOlder = null
+      return
+    }
+    if (page.length === 0) this.consumeEarlier()
+  }
+
+  consumeEarlier() {
+    const pending = this.pendingOlder
+    if (pending === null) return false
+    const state = this.transcript.getSnapshot()
+    if (this.disposed || state.key !== pending.key || state.childId !== pending.childId || state.seq !== pending.seq
+      || state.cursor?.offset !== pending.cursor.offset || state.cursor?.aligned !== pending.cursor.aligned) {
+      this.pendingOlder = null
+      this.transcript.update(d => { if (d.historyStatus === 'pending') d.historyStatus = 'idle' })
+      return false
+    }
+    this.pendingOlder = null
+    this.transcript.update(d => {
+      if (d.key !== pending.key || d.seq !== pending.seq || d.cursor?.offset !== pending.cursor.offset || d.cursor?.aligned !== pending.cursor.aligned) return
+      const merged = mergePageEvents(pending.page, d.events, d.olderCount)
       d.events = merged.events
       d.index = Object.fromEntries(merged.events.map((event, at) => [event.id, at]))
       d.olderCount = merged.olderCount
-      const next = answer.cursor ?? null
-      if (next !== null) d.cursor = next
-      d.hasEarlier = answer.hasEarlier === true && !(next !== null && next.offset === cursor.offset && next.aligned === cursor.aligned && page.length === 0)
+      if (pending.next !== null) d.cursor = pending.next
+      d.hasEarlier = pending.hasEarlier
       d.olderLoading = false
       d.olderError = null
+      d.historyStatus = 'idle'
     })
+    return true
   }
 
   /**
@@ -335,6 +365,7 @@ export class AgentCliController {
    * optionally with a working directory preset (`options.cwd`).
    */
   async open(provider, sessionId, options) {
+    this.pendingOlder = null
     const newNonce = this.transcript.getSnapshot().newNonce + 1
     this.view.update(d => { d.selected[provider] = sessionId ?? undefined })
     if (sessionId === null || sessionId === undefined) {
@@ -465,6 +496,7 @@ export class AgentCliController {
   }
 
   async openSubagent(provider, entry) {
+    this.pendingOlder = null
     const state = this.transcript.getSnapshot()
     const rootId = state.provider === provider ? (state.rootId ?? state.session?.id ?? this.view.getSnapshot().selected[provider]) : this.view.getSnapshot().selected[provider]
     const childId = typeof entry === 'string' ? entry : entry?.id
@@ -1001,6 +1033,7 @@ export class AgentCliController {
     if (snap.key !== key || snap.rootId !== rootId || snap.childId !== childId || snap.seq !== seq || !answer.ok) return
     if (from !== null) {
       if (!Array.isArray(answer.events)) return
+      let resetHistory = false
       this.transcript.update(d => {
         const sameRegion = d.tailCursor !== null
           && d.tailCursor.offset === from.offset && d.tailCursor.aligned === from.aligned
@@ -1021,7 +1054,10 @@ export class AgentCliController {
         d.historyPartial = d.historyPartial || answer.hasEarlier === true
         d.olderLoading = false
         d.olderError = null
+        d.historyStatus = 'idle'
+        resetHistory = true
       })
+      if (resetHistory) this.pendingOlder = null
       return
     }
     if (!Array.isArray(answer.events)) return
@@ -1039,6 +1075,7 @@ export class AgentCliController {
       d.historyPartial = d.historyPartial || answer.hasEarlier === true
       d.olderLoading = false
       d.olderError = null
+      d.historyStatus = 'idle'
     })
   }
 
@@ -1060,6 +1097,7 @@ export class AgentCliController {
     const current = this.transcript.getSnapshot()
     const previousTail = from === null ? current.events.length : Math.max(0, current.events.length - current.olderCount)
     const grew = answer.events.length !== previousTail
+    let resetHistory = false
     this.transcript.update(d => {
       const sameRegion = from !== null && d.tailCursor !== null
         && d.tailCursor.offset === from.offset && d.tailCursor.aligned === from.aligned
@@ -1080,8 +1118,11 @@ export class AgentCliController {
       d.historyPartial = d.historyPartial || answer.hasEarlier === true
       d.olderLoading = false
       d.olderError = null
+      d.historyStatus = 'idle'
       d.usage = answer.usage ?? d.usage
+      resetHistory = true
     })
+    if (resetHistory) this.pendingOlder = null
     // The CLI keeps working after its turn settles — a background task wakes it,
     // it verifies the result, and only then does the turn's last word and any
     // goal outcome land. The task signature flips seconds before that, so keep
