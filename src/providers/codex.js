@@ -34,6 +34,18 @@ const ITEMS_MAX_PAGES = 8
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer']
 const ALL_SOURCE_KINDS = [...SOURCE_KINDS, 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown']
 
+function hasReasoningText(parts) {
+  return Array.isArray(parts) && parts.some(part => typeof part === 'string' && part.trim() !== '')
+}
+
+function mergeTurnEvent(previous, event) {
+  if (previous === undefined) return event
+  if (event.type === 'thinking' && previous.type === 'thinking' && event.text === '') {
+    return { ...previous, ...event, text: previous.text ?? '' }
+  }
+  return { ...previous, ...event }
+}
+
 // Codex's TUI owns its slash commands; the app-server transport never parses
 // them. Keep the full client-side catalog so every command is answered.
 const COMMANDS = [
@@ -260,6 +272,10 @@ export function createCodexProvider(config) {
 
   function liveItemOf(entry) {
     const item = { ...entry.item }
+    if (item.type === 'reasoning') {
+      if (entry.summaryText !== undefined && (!entry.completed || !hasReasoningText(item.summary))) item.summary = [entry.summaryText]
+      if (entry.contentText !== undefined && (!entry.completed || !hasReasoningText(item.content))) item.content = [entry.contentText]
+    }
     if (entry.startedAtMs !== undefined) item.startedAtMs = item.startedAtMs ?? entry.startedAtMs
     if (entry.completed) {
       if (entry.completedAtMs !== undefined) item.completedAtMs = item.completedAtMs ?? entry.completedAtMs
@@ -267,10 +283,6 @@ export function createCodexProvider(config) {
     }
     if (item.type === 'agentMessage' && entry.text !== undefined) item.text = entry.text
     if (item.type === 'commandExecution' && entry.output !== undefined) item.aggregatedOutput = entry.output
-    if (item.type === 'reasoning') {
-      if (entry.summaryText !== undefined) item.summary = [entry.summaryText]
-      if (entry.contentText !== undefined) item.content = [entry.contentText]
-    }
     return item
   }
 
@@ -368,7 +380,15 @@ export function createCodexProvider(config) {
       for (const item of persisted?.items ?? []) if (item.id !== undefined) items.set(item.id, item)
       for (const entry of live.items.values()) {
         const item = liveItemOf(entry)
-        if (item.id !== undefined && !items.has(item.id)) items.set(item.id, item)
+        if (item.id === undefined) continue
+        const persistedItem = items.get(item.id)
+        if (persistedItem === undefined) {
+          items.set(item.id, item)
+        } else if (item.type === 'reasoning' && persistedItem.type === 'reasoning' && !hasReasoningText(persistedItem.summary) && !hasReasoningText(persistedItem.content)) {
+          const summary = hasReasoningText(item.summary) ? item.summary : persistedItem.summary
+          const content = hasReasoningText(item.content) ? item.content : persistedItem.content
+          if (hasReasoningText(summary) || hasReasoningText(content)) items.set(item.id, { ...persistedItem, summary, content })
+        }
       }
       const extra = (persisted?.items ?? []).filter(item => item.id === undefined)
       if (persisted !== undefined) {
@@ -695,8 +715,7 @@ export function createCodexProvider(config) {
             const mapped = codexItemToEvent(params.item, Date.now(), method === 'item/completed')
             if (mapped === undefined) return
             const event = options.manualCompact === true && mapped.type === 'turn' && mapped.reason === 'compact' ? { ...mapped, manual: true } : mapped
-            const previous = items.get(event.id)
-            const merged = previous === undefined ? event : { ...previous, ...event }
+            const merged = mergeTurnEvent(items.get(event.id), event)
             items.set(event.id, merged)
             sink.emit(merged)
             return
@@ -890,8 +909,7 @@ export function createCodexProvider(config) {
         }
         const event = codexItemToEvent(item, ts, done)
         if (event === undefined) return
-        const previous = items.get(event.id)
-        const merged = previous === undefined ? event : { ...previous, ...event }
+        const merged = mergeTurnEvent(items.get(event.id), event)
         items.set(event.id, merged)
         if (item.type === 'commandExecution' && item.processId) processItems.set(item.processId, { threadId, itemId: event.id })
         emit(merged)

@@ -100,6 +100,21 @@ test('codex resolves by name, detects, and serves turns through one app-server',
   }
 })
 
+test('codex keeps streamed reasoning text when the completed item has an empty summary', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'REASONING' })
+    const done = await waitStatus(s.turns, turnId, ['done'])
+    const thinking = done.events.filter(event => event.type === 'thinking')
+    assert.ok(thinking.length > 0)
+    const final = thinking.at(-1)
+    assert.equal(final.text, '**Inspecting** the build')
+    assert.equal(final.done, true)
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('codex permission modes reach both thread start and each turn', async () => {
   const s = setup()
   try {

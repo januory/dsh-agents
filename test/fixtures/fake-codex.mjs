@@ -90,6 +90,25 @@ rl.on('line', line => {
     case 'turn/start': {
       const thread = threads.get(params.threadId)
       const text = textOf(params.input)
+      if (text === 'REASONING') {
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        const itemId = `rs-${randomUUID().slice(0, 8)}`
+        const startedAtMs = Date.now()
+        const reasoning = { type: 'reasoning', id: itemId, summary: [], content: [], startedAtMs }
+        thread.items.push({ type: 'userMessage', id: `${itemId}-u`, content: params.input }, reasoning)
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('item/started', { threadId: thread.id, turnId, item: { type: 'reasoning', id: itemId, summary: [], content: [] }, startedAtMs })
+          notify('item/reasoning/summaryTextDelta', { threadId: thread.id, turnId, itemId, summaryIndex: 0, delta: '**Inspecting** ' })
+          notify('item/reasoning/summaryTextDelta', { threadId: thread.id, turnId, itemId, summaryIndex: 0, delta: 'the build' })
+        }, 20)
+        setTimeout(() => {
+          notify('item/completed', { threadId: thread.id, turnId, item: reasoning, completedAtMs: Date.now() })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 80)
+        return
+      }
       if (text === 'TASKS') {
         const turnId = `turn-${randomUUID().slice(0, 8)}`
         const agent = { type: 'collabAgentToolCall', id: 'ca1', tool: 'Explore', prompt: 'count files', status: 'inProgress' }
