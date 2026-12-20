@@ -36,6 +36,14 @@ function assistant(content) {
   record({ type: 'assistant', uuid, message: { role: 'assistant', model, content, usage } })
   out({ type: 'assistant', session_id: sessionId, uuid, message: { role: 'assistant', model, content, usage } })
 }
+function gatewayAssistant(text, usage) {
+  const uuid = randomUUID()
+  const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  record({ type: 'assistant', uuid, message: { role: 'assistant', model, content: [{ type: 'text', text }], usage } })
+  out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'message_start', message: { id: `msg_${uuid}`, role: 'assistant', model, content: [], usage: zero } } })
+  out({ type: 'assistant', session_id: sessionId, uuid, message: { role: 'assistant', model, content: [{ type: 'text', text }], usage: zero } })
+  out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage } })
+}
 function toolResult(id, text) {
   const content = [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]
   record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content } })
@@ -243,6 +251,12 @@ rl.on('line', line => {
     out({ type: 'user', session_id: sessionId, message: { role: 'user', content: command } })
     assistant([{ type: 'text', text: 'GOAL_OK' }])
     result('GOAL_OK')
+    return
+  }
+  if (text === 'GATEWAY') {
+    const usage = { input_tokens: 40, output_tokens: 30, cache_read_input_tokens: 700, cache_creation_input_tokens: 80 }
+    gatewayAssistant('GATEWAY_OK', usage)
+    result('GATEWAY_OK')
     return
   }
   if (text === 'HANG') { hanging = true; assistant([{ type: 'text', text: 'working' }]); return }

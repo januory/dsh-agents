@@ -128,6 +128,20 @@ test('one child serves successive turns; a background task outlives the turn and
   }
 })
 
+test('live context follows usage from message_delta and ignores zeroed assistant usage', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'GATEWAY' })
+    const done = await waitStatus(s.turns, turnId, ['done'])
+    assert.equal(done.context.contextTokens, 850)
+    const zero = await s.turns.start(s.provider, { cwd: s.cwd, text: '/missing-command' })
+    const zeroDone = await waitStatus(s.turns, zero.turnId, ['done'])
+    assert.equal(zeroDone.context, undefined)
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('subagent progress and completion reach the task view with counters', async () => {
   const s = setup()
   try {

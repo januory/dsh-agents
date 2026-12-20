@@ -600,6 +600,13 @@ export function createClaudeProvider(config) {
     }
   }
 
+  function publishContext(turn, usage) {
+    if (usage === undefined) return
+    const prompt = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+    if (prompt === 0) return
+    turn.sink.setContext?.({ contextTokens: claudeContextTokens(usage) })
+  }
+
   function spawnEntry(request, command, args, key) {
     const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, local: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
     const respond = (requestId, response) => {
@@ -722,8 +729,13 @@ export function createClaudeProvider(config) {
         }
         if (turn === undefined) return
         if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
-          if (frame.message?.usage !== undefined) turn.sink.setContext?.({ contextTokens: claudeContextTokens(frame.message.usage) })
+          publishContext(turn, frame.message?.usage)
           for (const block of frame.message?.content ?? []) if (block.type === 'tool_use') onToolUse(entry, block, Date.now())
+        }
+        // Some gateways zero the usage on message_start, which is what the
+        // assistant frame carries, and put the real usage on message_delta.
+        if (frame.type === 'stream_event' && !frame.parent_tool_use_id && frame.event?.type === 'message_delta') {
+          publishContext(turn, frame.event.usage)
         }
         if (frame.type === 'user' && !frame.parent_tool_use_id) {
           const content = frame.message?.content
