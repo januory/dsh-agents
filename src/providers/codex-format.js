@@ -245,8 +245,13 @@ export function codexItemToEvent(item, ts, done) {
       return done ? { id, type: 'turn', ts, phase: 'end', reason: 'compact' } : undefined
     case 'collabAgentToolCall':
       return { id, type: 'tool', ts, name: item.tool ?? 'agent', input: { prompt: item.prompt, receivers: item.receiverThreadIds }, status: done ? toolStatus(item.status) : 'running' }
+    case 'hookPrompt': {
+      const fragments = Array.isArray(item.fragments) ? item.fragments : []
+      const text = cap(fragments.map(fragment => typeof fragment?.text === 'string' ? fragment.text : '').filter(part => part.trim() !== '').join('\n').trim())
+      if (text === '') return undefined
+      return { id, type: 'context', ts, text }
+    }
     case 'subAgentActivity':
-    case 'hookPrompt':
     case 'sleep':
     case 'enteredReviewMode':
     case 'exitedReviewMode':

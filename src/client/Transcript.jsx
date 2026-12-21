@@ -247,6 +247,57 @@ const ThinkingItem = memo(function ThinkingItem({ event, t, preview }) {
   )
 })
 
+const NoticeItem = memo(function NoticeItem({ event }) {
+  return <div className={css.noticeRow}>{event.text}</div>
+})
+
+function contextMeta(event) {
+  const hook = typeof event.hookName === 'string' && event.hookName.trim() !== ''
+    ? event.hookName.trim()
+    : typeof event.hookEvent === 'string' ? event.hookEvent.trim() : ''
+  if (/<hindsight_[a-z_]+>/i.test(event.text ?? '')) return { producer: 'Hindsight', summary: hook === 'Hindsight' ? '' : hook }
+  return { producer: hook, summary: '' }
+}
+
+const ContextItem = memo(function ContextItem({ event, t }) {
+  const [open, setOpen] = useState(false)
+  const { producer, summary } = contextMeta(event)
+  const collapsedContent = producer === '' && summary === '' ? undefined : (
+    <>
+      {producer !== '' && (
+        <>
+          <span className={css.contextSep} aria-hidden />
+          <span className={css.contextSource}>{producer}</span>
+        </>
+      )}
+      {summary !== '' && (
+        <>
+          <span className={css.contextSep} aria-hidden />
+          <span className={css.contextSummary}>{summary}</span>
+        </>
+      )}
+    </>
+  )
+  return (
+    <DisclosureRow
+      className={css.contextRoot}
+      icon={<IconContextInjectionOutlineRegular size={14} />}
+      chevronClassName={css.contextChevron}
+      title={t('message.contextInjection')}
+      collapsedContent={collapsedContent}
+      keepContentWhenOpen
+      open={open}
+      expandable
+      expandOnRowClick
+      onToggle={() => setOpen(!open)}
+    >
+      <div className={css.contextBody} data-context-injection-body>
+        <pre className={css.contextText}>{event.text}</pre>
+      </div>
+    </DisclosureRow>
+  )
+})
+
 const ToolItem = memo(function ToolItem({ event, t, task }) {
   const [manual, setManual] = useState(null)
   const kind = toolKind(event.name)
@@ -474,6 +525,8 @@ export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, o
     case 'user': return <UserItem event={event} t={t} clockNow={clockNow} />
     case 'assistant': return <AssistantItem event={event} t={t} />
     case 'thinking': return <ThinkingItem event={event} t={t} preview={policy?.settledReasoningPreview === true} />
+    case 'notice': return <NoticeItem event={event} />
+    case 'context': return <ContextItem event={event} t={t} />
     case 'tool': return <ToolItem event={event} t={t} task={task} />
     case 'approval': return <ApprovalItem event={event} t={t} onAnswer={onAnswer} />
     case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
@@ -695,7 +748,7 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
     <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} clockNow={clockNow} />
   )
   const views = turns.map(turn => {
-    const foldable = resolved.foldCompletedTurns && turn.closed && turn.session !== true
+    const foldable = resolved.foldCompletedTurns && turn.closed && turn.session !== true && turn.preamble !== true
     const canCollapse = foldable && turn.hasContent && !turn.alwaysOpen
     const stored = manualTurns[turn.key]
     const open = !foldable || turn.alwaysOpen || !turn.hasContent ? true : (stored ?? turn.deferred)
@@ -705,8 +758,8 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
       canCollapse,
       open,
       collapsed: canCollapse && !open,
-      grouped: resolved.stepGrouping === 'collapsed'
-        || (resolved.stepGrouping === 'history' && turn.closed && !turn.deferred),
+      grouped: turn.preamble !== true && (resolved.stepGrouping === 'collapsed'
+        || (resolved.stepGrouping === 'history' && turn.closed && !turn.deferred)),
     }
   })
   const collapsedSignature = views.filter(view => view.collapsed).map(view => view.turn.key).join('\u0000')
@@ -740,8 +793,9 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
         return changed ? next : prev
       })
     }
+    const showControl = turn.closed && !turn.session && turn.preamble !== true
     for (let index = 0; index <= turn.entries.length; index++) {
-      if (turn.closed && !turn.session && index === turn.openingCount) {
+      if (showControl && index === turn.openingCount) {
         rows.push(
           <div key={`${turn.key}:control`} className={css.flowItem} data-dag-flow="turnprocess">
             <TurnProcessControl turn={turn} open={open} canCollapse={canCollapse} onToggle={toggleTurn} t={t} />
@@ -751,7 +805,7 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
       if (index === turn.entries.length) break
       const entry = turn.entries[index]
       if (collapsed && entry.foldable) continue
-      const afterControl = turn.closed && !turn.session && index === turn.openingCount
+      const afterControl = showControl && index === turn.openingCount
       if (entry.kind === 'process') {
         if (grouped) {
           const groupOpen = manualGroups[entry.key] ?? false

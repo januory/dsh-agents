@@ -13,6 +13,35 @@ function cap(text, limit = MAX_OUTPUT) {
   return text.length > limit ? `${text.slice(0, limit)}\n… [${text.length - limit} more characters]` : text
 }
 
+function joinedText(value) {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value.filter(item => typeof item === 'string').join('\n')
+}
+
+function stripAnsi(text) {
+  return text
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+}
+
+function hookText(value) {
+  return cap(stripAnsi(joinedText(value)).trim())
+}
+
+function hookOutputOf(frame) {
+  const raw = typeof frame.stdout === 'string' && frame.stdout.trim() !== ''
+    ? frame.stdout
+    : typeof frame.output === 'string' ? frame.output : ''
+  if (raw.trim() === '') return undefined
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function resultText(content) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return content === undefined || content === null ? '' : JSON.stringify(content)
@@ -247,6 +276,37 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
     if (record.type === 'system' && record.subtype === 'local_command' && String(record.content ?? '').includes('<local-command-stdout>')) {
       const text = String(record.content).replace(/<\/?local-command-stdout>/g, '').trim()
       if (text !== '') put({ id: record.uuid, type: 'assistant', ts: time, text, done: true, localCommand: true })
+      continue
+    }
+    if (record.type === 'attachment') {
+      const attachment = record.attachment
+      if (attachment === null || typeof attachment !== 'object') continue
+      const id = typeof record.uuid === 'string' && record.uuid !== '' ? record.uuid : `claude-hook:${counter++}`
+      if (attachment.type === 'hook_system_message') {
+        const text = hookText(attachment.content)
+        if (text === '') continue
+        markContent(time)
+        put({
+          id,
+          type: 'notice',
+          ts: time,
+          text,
+          ...(typeof attachment.hookEvent === 'string' ? { hookEvent: attachment.hookEvent } : {}),
+          ...(typeof attachment.hookName === 'string' ? { hookName: attachment.hookName } : {}),
+        })
+      } else if (attachment.type === 'hook_additional_context') {
+        const text = hookText(attachment.content)
+        if (text === '') continue
+        markContent(time)
+        put({
+          id,
+          type: 'context',
+          ts: time,
+          text,
+          ...(typeof attachment.hookEvent === 'string' ? { hookEvent: attachment.hookEvent } : {}),
+          ...(typeof attachment.hookName === 'string' ? { hookName: attachment.hookName } : {}),
+        })
+      }
     }
   }
   if (!partialEnd) closeTurn(lastContentTs)
@@ -521,6 +581,7 @@ export class ClaudeLive {
     this.result = undefined
     this.sessionId = undefined
     this.steerCount = 0
+    this.hookCount = 0
   }
 
   start(text, images) {
@@ -540,6 +601,8 @@ export class ClaudeLive {
           this.sessionId = frame.session_id
           this.sink.setSession(frame.session_id)
           this.sink.emit({ id: `${this.turnKey}:meta`, type: 'meta', ts: time, model: frame.model, cwd: frame.cwd, version: frame.claude_code_version, permissionMode: frame.permissionMode })
+        } else if (frame.subtype === 'hook_response') {
+          this.#hookResponse(frame, time)
         }
         return
       case 'stream_event':
@@ -564,6 +627,22 @@ export class ClaudeLive {
 
   #emit(item) {
     this.sink.emit(item)
+  }
+
+  #hookResponse(frame, time) {
+    const output = hookOutputOf(frame)
+    if (output === undefined) return
+    const hookId = typeof frame.hook_id === 'string' && frame.hook_id !== ''
+      ? frame.hook_id
+      : typeof frame.uuid === 'string' && frame.uuid !== '' ? frame.uuid : `hook:${++this.hookCount}`
+    const meta = {
+      ...(typeof frame.hook_event === 'string' ? { hookEvent: frame.hook_event } : {}),
+      ...(typeof frame.hook_name === 'string' ? { hookName: frame.hook_name } : {}),
+    }
+    const notice = hookText(output.systemMessage)
+    if (notice !== '') this.#emit({ id: `${this.turnKey}:hook:${hookId}:notice`, type: 'notice', ts: time, text: notice, ...meta })
+    const context = hookText(output.hookSpecificOutput?.additionalContext)
+    if (context !== '') this.#emit({ id: `${this.turnKey}:hook:${hookId}:context`, type: 'context', ts: time, text: context, ...meta })
   }
 
   #stream(event, time) {

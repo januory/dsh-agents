@@ -129,6 +129,57 @@ test('user prompt images are stored as attachments for display', () => {
   }
 })
 
+test('claude hook attachments surface notices and injected context once', () => {
+  const events = content(parseClaudeRecords([
+    { type: 'attachment', uuid: 'raw', timestamp: iso(900), attachment: { type: 'hook_success', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', content: '{}' } },
+    { type: 'attachment', uuid: 'n1', timestamp: iso(1000), attachment: { type: 'hook_system_message', hookName: 'SessionStart:startup', hookEvent: 'SessionStart', content: '\x1b[38;2;0;116;217mHindsight\x1b[0m is tracking\n  ↳ memory bank "x"' } },
+    { type: 'attachment', uuid: 'c1', timestamp: iso(1100), attachment: { type: 'hook_additional_context', hookName: 'SessionStart:startup', hookEvent: 'SessionStart', content: ['<hindsight_pages>', 'memory', '</hindsight_pages>'] } },
+    { type: 'user', uuid: 'u1', timestamp: iso(1200), message: { role: 'user', content: 'hi' } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1300), message: { content: [{ type: 'text', text: 'ok' }] } },
+  ]))
+  assert.deepEqual(events.map(event => [event.type, event.text]), [
+    ['notice', 'Hindsight is tracking\n  ↳ memory bank "x"'],
+    ['context', '<hindsight_pages>\nmemory\n</hindsight_pages>'],
+    ['user', 'hi'],
+    ['assistant', 'ok'],
+  ])
+  assert.equal(events[0].hookName, 'SessionStart:startup')
+  assert.equal(events[0].hookEvent, 'SessionStart')
+  assert.deepEqual(content(parseClaudeRecords([
+    { type: 'attachment', uuid: 'side', isSidechain: true, timestamp: iso(1), attachment: { type: 'hook_system_message', content: 'side' } },
+    { type: 'attachment', uuid: 'blank', timestamp: iso(2), attachment: { type: 'hook_system_message', content: '\x1b[0m  \n' } },
+    { type: 'attachment', uuid: 'empty', timestamp: iso(3), attachment: { type: 'hook_additional_context', content: [] } },
+    { type: 'attachment', uuid: 'none', timestamp: iso(4), attachment: null },
+  ])), [])
+  const side = parseClaudeRecords([
+    { type: 'attachment', uuid: 'side', isSidechain: true, timestamp: iso(1), attachment: { type: 'hook_additional_context', content: 'ctx' } },
+  ], { includeSidechain: true })
+  assert.equal(side[0].type, 'context')
+  assert.equal(side[0].id, 'side')
+})
+
+test('claude live hook responses emit notice and context and skip non-JSON output', () => {
+  const emitted = []
+  const live = new ClaudeLive({ emit: e => emitted.push(e), setSession: () => {}, finish: () => {} }, { turnKey: 'k' })
+  live.onFrame({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit', uuid: 's1' })
+  live.onFrame({
+    type: 'system', subtype: 'hook_response', hook_id: 'h1', hook_name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit',
+    stdout: JSON.stringify({
+      systemMessage: '\x1b[38;2;0;116;217mHindsight\x1b[0m · goal: recall',
+      hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: '<hindsight_pages>\nmemory\n</hindsight_pages>' },
+    }),
+  })
+  live.onFrame({ type: 'system', subtype: 'hook_response', hook_id: 'h2', hook_name: 'Other', stdout: 'not json' })
+  live.onFrame({ type: 'system', subtype: 'hook_response', hook_id: 'h3', output: JSON.stringify({ systemMessage: 'fallback' }) })
+  live.onFrame({ type: 'system', subtype: 'hook_response', hook_id: 'h4', stdout: JSON.stringify({ systemMessage: ' ', hookSpecificOutput: { additionalContext: [] } }) })
+  assert.deepEqual(emitted.map(event => [event.type, event.id, event.text, event.hookName, event.hookEvent]), [
+    ['notice', 'k:hook:h1:notice', 'Hindsight · goal: recall', 'UserPromptSubmit', 'UserPromptSubmit'],
+    ['context', 'k:hook:h1:context', '<hindsight_pages>\nmemory\n</hindsight_pages>', 'UserPromptSubmit', 'UserPromptSubmit'],
+    ['notice', 'k:hook:h3:notice', 'fallback', undefined, undefined],
+  ])
+  assert.equal(emitted[0].ts, emitted[1].ts)
+})
+
 test('codex user message counts image and localImage content', () => {
   assert.deepEqual(codexItemToEvent({ type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hi' }, { type: 'localImage', path: '/a.png' }, { type: 'image', url: 'x' }] }, 1, true), { id: 'u', type: 'user', ts: 1, text: 'hi', imageCount: 2 })
   assert.equal(codexItemToEvent({ type: 'userMessage', id: 'u', content: [] }, 1, true), undefined)
@@ -228,6 +279,10 @@ test('codex items map to the normalized model', () => {
   assert.equal(mcp.name, 's/t')
   assert.equal(mcp.status, 'error')
   assert.equal(mcp.output, 'bad')
+  assert.deepEqual(codexItemToEvent({ type: 'hookPrompt', id: 'h', fragments: [{ hookRunId: 'r', text: '<hindsight_pages>\nmemory\n</hindsight_pages>' }, { hookRunId: 'r', text: '  ' }] }, 1, true), {
+    id: 'h', type: 'context', ts: 1, text: '<hindsight_pages>\nmemory\n</hindsight_pages>',
+  })
+  assert.equal(codexItemToEvent({ type: 'hookPrompt', id: 'h0', fragments: [{ text: '' }] }, 1, true), undefined)
   assert.equal(codexItemToEvent({ type: 'sleep', id: 'x' }, 1, true), undefined)
   assert.equal(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, false), undefined)
   assert.deepEqual(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, true), { id: 'c', type: 'turn', ts: 1, phase: 'end', reason: 'compact' })

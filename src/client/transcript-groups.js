@@ -104,6 +104,7 @@ export function summarizeGroup(events, closed) {
     counts.set(kind, (counts.get(kind) ?? 0) + 1)
     tools.push(event)
   }
+  if (events.length > 0 && events.every(event => event.type === 'context')) counts.set('context', events.length)
   let running
   let runningDetail = ''
   if (!closed) {
@@ -175,6 +176,8 @@ function visibleEvent(event) {
       || (event.images?.length ?? 0) > 0 || (event.imageCount ?? 0) > 0
     case 'assistant':
     case 'thinking':
+    case 'notice':
+    case 'context':
       return typeof event.text === 'string' ? event.text.trim() !== '' : true
     case 'tool':
     case 'approval':
@@ -351,6 +354,7 @@ function buildTurn(raw, key, policy, deferred) {
   const closed = raw.closed
   const status = closed ? normalizeStatus(raw.status) : 'open'
   const events = raw.events.filter(visibleEvent)
+  const preamble = raw.implicit === true && events.length > 0 && events.every(event => event.type === 'notice' || event.type === 'context')
   const entries = []
   let group = null
   let evidence = false
@@ -387,6 +391,10 @@ function buildTurn(raw, key, policy, deferred) {
         flush(true)
         entries.push({ kind: 'error', key: `error:${event.id}`, event, foldable: false })
         continue
+      case 'notice':
+        flush(true)
+        entries.push({ kind: 'notice', key: `notice:${event.id}`, event, foldable: false })
+        continue
       default:
         // dsh keeps a recorded question at the Turn level (its question-reply
         // node sits at groupTree 'turn'), so an answer survives the fold.
@@ -396,7 +404,7 @@ function buildTurn(raw, key, policy, deferred) {
           entries.push({ kind: 'interaction', key: `interaction:${event.id}`, event, foldable: false })
           continue
         }
-        if (event.type !== 'turn') evidence = true
+        if (event.type !== 'turn' && event.type !== 'context') evidence = true
         if (group === null) {
           group = {
             kind: 'process',
@@ -442,14 +450,14 @@ function buildTurn(raw, key, policy, deferred) {
   const keepAll = policy.foldedReplies === DEFAULT_FOLDED_REPLIES
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]
-    if (index >= finalIndex) continue
+    if (preamble || index >= finalIndex) continue
     if (entry.kind === 'process') entry.foldable = entry.events.length > 0
     else if (entry.kind === 'reply') entry.foldable = !keepAll
   }
   const firstNonInput = entries.findIndex(entry => entry.kind !== 'input')
   const openingCount = firstNonInput === -1 ? entries.length : firstNonInput
-  const hasContent = !interleaved && entries.some(entry => entry.foldable)
-  const alwaysOpen = !closed || interleaved || status === 'stopped' || status === 'failed'
+  const hasContent = !preamble && !interleaved && entries.some(entry => entry.foldable)
+  const alwaysOpen = preamble || !closed || interleaved || status === 'stopped' || status === 'failed'
   const startedAt = closed ? raw.startedAt : undefined
   const endedAt = closed ? raw.endedAt : undefined
   return {
@@ -465,9 +473,10 @@ function buildTurn(raw, key, policy, deferred) {
     deferred,
     openingCount,
     entries,
+    preamble,
     hasContent,
     alwaysOpen,
-    canCollapse: policy.foldCompletedTurns && closed && hasContent && !alwaysOpen,
+    canCollapse: !preamble && policy.foldCompletedTurns && closed && hasContent && !alwaysOpen,
     foldable: policy.foldCompletedTurns && closed,
   }
 }

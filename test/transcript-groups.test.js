@@ -365,6 +365,75 @@ test('pending approvals and questions stay outside process folding', () => {
   assert.equal(answered.entries[2].foldable, false)
 })
 
+test('injected context joins the process group and notices stay outside folds', () => {
+  const notice = (id, ts, text = 'Hindsight is tracking') => ({ id, type: 'notice', ts, text, hookName: 'SessionStart:startup', hookEvent: 'SessionStart' })
+  const context = (id, ts, text = '<hindsight_pages>\nmemory\n</hindsight_pages>') => ({ id, type: 'context', ts, text, hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit' })
+  const summary = summarizeGroup([context('c1', 1), context('c2', 2)], true)
+  assert.deepEqual(summary.counts, [{ kind: 'context', count: 2 }])
+  assert.deepEqual(summarizeGroup([context('c1', 1), tool('t1', 2, 'Read', { file_path: '/a' })], true).counts, [{ kind: 'read', count: 1 }])
+  assert.equal(processTitle(summary, zh), '已注入上下文')
+  assert.equal(processTitle(summary, en), 'Injected context')
+
+  const turn = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    notice('n1', 1150),
+    context('c1', 1200),
+    tool('t1', 1300, 'Read', { file_path: '/a' }),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed') }).turns[0]
+  assert.deepEqual(turn.entries.map(entry => entry.kind), ['input', 'notice', 'process', 'reply'])
+  assert.equal(turn.entries[1].foldable, false)
+  assert.deepEqual(turn.entries[2].events.map(event => event.id), ['c1', 't1'])
+  assert.equal(turn.hasContent, true)
+  assert.equal(turn.canCollapse, true)
+
+  const contextOnly = buildTranscript([
+    start('t2', 1000),
+    user('u2', 1100),
+    notice('n2', 1150),
+    context('c2', 1200),
+    assistant('a2', 1500, 'done'),
+    end('t2', 2000),
+  ], { policy: presentationPolicyFor('detailed') }).turns[0]
+  assert.deepEqual(contextOnly.entries.map(entry => entry.kind), ['input', 'notice', 'process', 'reply'])
+  assert.deepEqual(contextOnly.entries[2].summary.counts, [{ kind: 'context', count: 1 }])
+  assert.equal(contextOnly.hasContent, true)
+  assert.equal(contextOnly.canCollapse, true)
+})
+
+test('pre-user hook messages form an open preamble turn outside folding and grouping', () => {
+  const notice = (id, ts) => ({ id, type: 'notice', ts, text: 'Hindsight is tracking', hookName: 'SessionStart:startup', hookEvent: 'SessionStart' })
+  const context = (id, ts) => ({ id, type: 'context', ts, text: '<hindsight_pages>\nmemory\n</hindsight_pages>', hookName: 'SessionStart:startup', hookEvent: 'SessionStart' })
+  const { turns } = buildTranscript([
+    notice('n1', 100),
+    context('c1', 110),
+    start('t1', 1000),
+    user('u1', 1100),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed') })
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].preamble, true)
+  assert.equal(turns[0].alwaysOpen, true)
+  assert.equal(turns[0].canCollapse, false)
+  assert.equal(turns[0].hasContent, false)
+  assert.deepEqual(turns[0].entries.map(entry => entry.kind), ['notice', 'process'])
+  assert.deepEqual(turns[0].entries[1].events.map(event => event.id), ['c1'])
+  assert.equal(turns[0].entries[1].foldable, false)
+  assert.equal(turns[1].preamble, false)
+  assert.deepEqual(turns[1].entries.map(entry => entry.kind), ['input', 'reply'])
+
+  const legacy = buildTranscript([
+    notice('n2', 100),
+    user('u2', 1000),
+    assistant('a2', 1100, 'ok'),
+  ], { policy: presentationPolicyFor('detailed') }).turns
+  assert.equal(legacy[0].preamble, true)
+  assert.equal(legacy[1].preamble, false)
+})
+
 const compact = (id, ts, manual = false) => ({
   id, type: 'turn', ts, phase: 'end', reason: 'compact', ...(manual ? { manual: true } : {}),
 })

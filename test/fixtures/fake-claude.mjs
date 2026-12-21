@@ -271,6 +271,20 @@ rl.on('line', line => {
     result('GATEWAY_OK')
     return
   }
+  if (text === 'HINDSIGHT') {
+    const hookId = randomUUID()
+    const toolUseID = randomUUID()
+    const systemMessage = '\u001b[38;2;0;116;217mHindsight\u001b[0m · goal: recall\n  ↳ memory bank "fake"'
+    const additionalContext = '<hindsight_pages>\nprobe memory\n</hindsight_pages>'
+    record({ type: 'attachment', uuid: randomUUID(), attachment: { type: 'hook_success', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', toolUseID, content: '{}' } })
+    record({ type: 'attachment', uuid: randomUUID(), attachment: { type: 'hook_system_message', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', toolUseID, content: systemMessage } })
+    record({ type: 'attachment', uuid: randomUUID(), attachment: { type: 'hook_additional_context', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', toolUseID, content: [additionalContext] } })
+    out({ type: 'system', subtype: 'hook_started', hook_id: hookId, hook_name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit', uuid: randomUUID(), session_id: sessionId })
+    out({ type: 'system', subtype: 'hook_response', hook_id: hookId, hook_name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit', exit_code: 0, outcome: 'success', stdout: JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }), uuid: randomUUID(), session_id: sessionId })
+    assistant([{ type: 'text', text: 'HINDSIGHT_OK' }])
+    result('HINDSIGHT_OK')
+    return
+  }
   if (text === 'HANG') { hanging = true; assistant([{ type: 'text', text: 'working' }]); return }
   if (hanging) return
   assistant([{ type: 'text', text: `echo:${text}` }])

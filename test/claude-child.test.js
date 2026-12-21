@@ -128,6 +128,28 @@ test('one child serves successive turns; a background task outlives the turn and
   }
 })
 
+test('hook messages stream live and persist as notices and context', async () => {
+  const s = setup()
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.cwd, text: 'HINDSIGHT' })
+    const done = await waitStatus(s.turns, turnId, ['done'])
+    const liveNotices = done.events.filter(event => event.type === 'notice')
+    assert.equal(liveNotices.length, 1)
+    assert.equal(liveNotices[0].text, 'Hindsight · goal: recall\n  ↳ memory bank "fake"')
+    assert.equal(liveNotices[0].hookName, 'UserPromptSubmit')
+    assert.equal(liveNotices[0].hookEvent, 'UserPromptSubmit')
+    const liveContexts = done.events.filter(event => event.type === 'context')
+    assert.equal(liveContexts.length, 1)
+    assert.equal(liveContexts[0].text, '<hindsight_pages>\nprobe memory\n</hindsight_pages>')
+    const disk = await s.provider.readTranscript(done.sessionId)
+    assert.deepEqual(disk.events.filter(event => event.type === 'notice').map(event => event.text), ['Hindsight · goal: recall\n  ↳ memory bank "fake"'])
+    assert.deepEqual(disk.events.filter(event => event.type === 'context').map(event => event.text), ['<hindsight_pages>\nprobe memory\n</hindsight_pages>'])
+    assert.ok(disk.events.some(event => event.type === 'assistant' && event.text === 'HINDSIGHT_OK'))
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('live context follows usage from message_delta and ignores zeroed assistant usage', async () => {
   const s = setup()
   try {

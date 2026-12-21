@@ -22,12 +22,14 @@
  * @property {string} id - stable across streaming updates of the same item
  * @property {number} [seq] - assigned by the turn manager for live events
  * @property {number} ts
- * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'turn-start'|'turn-end'|'error'|'approval'|'question'|'meta'} type
+ * @property {'user'|'assistant'|'thinking'|'tool'|'turn'|'turn-start'|'turn-end'|'error'|'approval'|'question'|'notice'|'context'|'meta'} type
  * @property {string} [text]
  * @property {boolean} [done]
  * @property {string} [name] - tool name
  * @property {unknown} [input] - tool input
  * @property {string} [output]
+ * @property {string} [hookEvent] - hook lifecycle event that produced a notice or context
+ * @property {string} [hookName] - hook name that produced a notice or context
  * @property {'running'|'done'|'error'} [status]
  * @property {boolean} [isError]
  * @property {'start'|'end'} [phase]
