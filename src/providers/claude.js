@@ -437,16 +437,7 @@ export function createClaudeProvider(config) {
     try { task.finishedAt = statSync(task.outputFile).mtimeMs } catch { task.finishedAt = Date.now() }
   }
 
-  function failLocal(entry, error) {
-    const pending = entry.local
-    if (pending === undefined) return
-    entry.local = undefined
-    clearTimeout(pending.timer)
-    pending.reject(error)
-  }
-
   function dropEntry(entry) {
-    failLocal(entry, new Error('claude: session closed before the command finished'))
     entry.dead = true
     clearTimeout(entry.idleTimer)
     if (entry.sessionId !== undefined && children.get(entry.sessionId) === entry) children.delete(entry.sessionId)
@@ -608,7 +599,7 @@ export function createClaudeProvider(config) {
   }
 
   function spawnEntry(request, command, args, key) {
-    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, local: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
+    const entry = { child: undefined, key, meta: undefined, sessionId: request.sessionId, startedAt: Date.now(), current: undefined, tasks: new Map(), stops: new Map(), idleTimer: undefined, draining: false, dead: false }
     const respond = (requestId, response) => {
       entry.child.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`)
     }
@@ -707,16 +698,6 @@ export function createClaudeProvider(config) {
             config.onCapacity?.(model, info.contextWindow)
           }
         }
-        if (entry.local !== undefined) {
-          if (frame.type === 'result') {
-            const pending = entry.local
-            entry.local = undefined
-            clearTimeout(pending.timer)
-            if (frame.is_error === true) pending.reject(new Error(String(frame.result ?? frame.subtype ?? 'command failed')))
-            else pending.resolve()
-          }
-          return
-        }
         const turn = entry.current
         // An interrupt's trailing frames belong to the aborted turn, even if
         // the user already started the next one on the same child.
@@ -780,7 +761,6 @@ export function createClaudeProvider(config) {
         settleTurn(entry, { status: 'error', error: stderr !== '' ? stderr.slice(-2000) : `claude exited with ${signal ?? code} before completing the turn` })
       },
       onError: error => {
-        failLocal(entry, error)
         settleTurn(entry, { status: 'error', error: messageOf(error) })
       },
     })
@@ -798,14 +778,17 @@ export function createClaudeProvider(config) {
     entry.child.write(`${JSON.stringify({ type: 'user', session_id: sessionId ?? '', message: { role: 'user', content }, parent_tool_use_id: null })}\n`)
   }
 
-  function mcpRequest(entry, request) {
+  function controlRequest(entry, request, requestId, timeoutMessage) {
     return new Promise((resolve, reject) => {
-      const requestId = `dsh-mcp-${randomUUID()}`
-      const timer = setTimeout(() => { entry.stops.delete(requestId); reject(new Error('claude: MCP request timed out')) }, 30_000)
+      const timer = setTimeout(() => { entry.stops.delete(requestId); reject(new Error(timeoutMessage)) }, 30_000)
       timer.unref?.()
       entry.stops.set(requestId, (error, response) => { clearTimeout(timer); if (error !== undefined) reject(new Error(error)); else resolve(response) })
       entry.child.write(`${JSON.stringify({ type: 'control_request', request_id: requestId, request })}\n`)
     })
+  }
+
+  function mcpRequest(entry, request) {
+    return controlRequest(entry, request, `dsh-mcp-${randomUUID()}`, 'claude: MCP request timed out')
   }
 
   function readSubagentMeta(path) {
@@ -1001,33 +984,16 @@ export function createClaudeProvider(config) {
     }
   }
 
-  function sendLocalCommand(entry, sessionId, text) {
-    return new Promise((resolve, reject) => {
-      if (entry.local !== undefined) {
-        reject(new Error('claude: session is busy'))
-        return
-      }
-      const timer = setTimeout(() => {
-        if (entry.local?.reject !== reject) return
-        entry.local = undefined
-        reject(new Error('claude: command timed out'))
-      }, 30_000)
-      timer.unref?.()
-      entry.local = { resolve, reject, timer }
-      entry.child.write(`${JSON.stringify({ type: 'user', session_id: sessionId, message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null })}\n`)
-    })
-  }
-
-  function spawnLocalCommand(command, sessionId, cwd, text) {
+  function spawnRenameCommand(command, sessionId, cwd, title) {
     return new Promise((resolve, reject) => {
       let settled = false
       let timer
       let child
+      const requestId = `dsh-rename-${randomUUID()}`
       const finish = error => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        if (child?.pid !== undefined) ownPids.delete(child.pid)
         child?.endInput()
         child?.kill()
         if (error === undefined) resolve()
@@ -1039,10 +1005,11 @@ export function createClaudeProvider(config) {
         cwd,
         onLine: line => {
           const frame = parseJsonLine(line)
-          if (frame?.type !== 'result') return
-          finish(frame.is_error === true ? new Error(String(frame.result ?? frame.subtype ?? 'command failed')) : undefined)
+          if (frame?.type !== 'control_response' || frame.response?.request_id !== requestId) return
+          finish(frame.response?.subtype === 'success' ? undefined : new Error(String(frame.response?.error ?? 'rename failed')))
         },
         onExit: ({ code, signal }) => {
+          if (child?.pid !== undefined) ownPids.delete(child.pid)
           const stderr = child?.stderr().trim() ?? ''
           finish(new Error(stderr !== '' ? stderr.slice(-2000) : `claude exited with ${signal ?? code} before the command finished`))
         },
@@ -1052,7 +1019,7 @@ export function createClaudeProvider(config) {
       timer = setTimeout(() => { finish(new Error('claude: command timed out')) }, 30_000)
       timer.unref?.()
       child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-command-${randomUUID()}`, request: { subtype: 'initialize', hooks: {} } })}\n`)
-      child.write(`${JSON.stringify({ type: 'user', session_id: sessionId, message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null })}\n`)
+      child.write(`${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'rename_session', title } })}\n`)
     })
   }
 
@@ -1260,15 +1227,14 @@ export function createClaudeProvider(config) {
       if (live !== undefined) throw new Error(`claude: session is open in another Claude process (pid ${live.pid}); close it there before renaming here`)
       const entry = entryFor(id)
       if (entry !== undefined) {
-        if (entry.current !== undefined || entry.local !== undefined || entry.draining) throw new Error('claude: session has a running turn')
-        await sendLocalCommand(entry, id, `/rename ${name}`)
+        await controlRequest(entry, { subtype: 'rename_session', title: name }, `dsh-rename-${randomUUID()}`, 'claude: rename timed out')
       } else {
         const command = resolveCommand(commandName)
         if (command === undefined) throw new Error(`claude: "${commandName}" was not found on PATH`)
         const cwd = summarizeFile({ path, id }).cwd
         if (cwd === undefined) throw new Error(`claude: session ${id} has no working directory`)
         if (!existsSync(cwd)) throw new Error(`claude: working directory does not exist: ${cwd}`)
-        await spawnLocalCommand(command, id, cwd, `/rename ${name}`)
+        await spawnRenameCommand(command, id, cwd, name)
       }
       summaryCache.delete(path)
       return { title: name }
@@ -1295,7 +1261,6 @@ export function createClaudeProvider(config) {
       }
       const key = optionKey(request.options)
       let entry = entryFor(request.sessionId)
-      if (entry !== undefined && entry.local !== undefined) throw new Error('claude: session is busy')
       if (entry !== undefined && entry.key !== key) {
         entry.child.endInput()
         entry.child.kill()

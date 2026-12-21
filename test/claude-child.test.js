@@ -302,7 +302,7 @@ test('a rename local command settles from its marked result without a user repla
   }
 })
 
-test('renameSession runs the native rename command for live and closed sessions', async () => {
+test('renameSession renames live and closed sessions through the native control request', async () => {
   const s = setup()
   try {
     const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })
@@ -311,7 +311,8 @@ test('renameSession runs the native rename command for live and closed sessions'
     assert.equal(s.spawns(), 1)
     assert.equal((await s.provider.listSessions()).find(row => row.id === sessionId).title, 'live rename')
     const liveDisk = await s.provider.readTranscript(sessionId)
-    assert.ok(liveDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: live rename' && event.localCommand === true))
+    assert.equal(liveDisk.session.title, 'live rename')
+    assert.equal(liveDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: live rename'), false)
 
     s.provider.closeSession(sessionId)
     await waitExits(s, 1)
@@ -320,7 +321,29 @@ test('renameSession runs the native rename command for live and closed sessions'
     await waitExits(s, 2)
     assert.equal((await s.provider.listSessions()).find(row => row.id === sessionId).title, 'closed rename')
     const closedDisk = await s.provider.readTranscript(sessionId)
-    assert.ok(closedDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: closed rename' && event.localCommand === true))
+    assert.equal(closedDisk.session.title, 'closed rename')
+    assert.equal(closedDisk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: closed rename'), false)
+  } finally {
+    await s.cleanup()
+  }
+})
+
+test('renameSession renames a session while its turn is running', async () => {
+  const s = setup()
+  try {
+    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })
+    const { sessionId } = await waitStatus(s.turns, first.turnId, ['done'])
+    const running = await s.turns.start(s.provider, { cwd: s.cwd, sessionId, text: 'HANG' })
+    await waitStatus(s.turns, running.turnId, ['running'])
+    assert.deepEqual(await s.provider.renameSession(sessionId, 'running rename'), { title: 'running rename' })
+    assert.equal(s.turns.poll(running.turnId, 0).status, 'running')
+    assert.equal(s.spawns(), 1)
+    assert.equal((await s.provider.listSessions()).find(row => row.id === sessionId).title, 'running rename')
+    const disk = await s.provider.readTranscript(sessionId)
+    assert.equal(disk.session.title, 'running rename')
+    assert.equal(disk.events.some(event => event.type === 'assistant' && event.text === 'Session renamed to: running rename'), false)
+    s.turns.cancel(running.turnId)
+    await waitStatus(s.turns, running.turnId, ['cancelled'])
   } finally {
     await s.cleanup()
   }

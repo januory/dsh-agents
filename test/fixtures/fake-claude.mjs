@@ -141,6 +141,13 @@ function background(text) {
   pendingTasks.set(taskId, { timer, toolId, outputFile })
 }
 
+function applyRename(name) {
+  mkdirSync(join(dir, sessionId), { recursive: true })
+  writeFileSync(join(dir, sessionId, 'custom-title.json'), JSON.stringify({ customTitle: name }))
+  record({ type: 'custom-title', customTitle: name, uuid: randomUUID() })
+  out({ type: 'system', subtype: 'session_title_changed', title: name, session_id: sessionId })
+}
+
 const rl = createInterface({ input: process.stdin })
 rl.on('line', line => {
   let frame
@@ -179,6 +186,13 @@ rl.on('line', line => {
       persistMcp()
       if (mcpLog) appendFileSync(mcpLog, `${JSON.stringify({ servers: next, hint: req.hint })}\n`)
       out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { added, removed, errors: [] } } })
+    } else if (req.subtype === 'rename_session') {
+      if (typeof req.title !== 'string' || req.title.trim() === '') {
+        out({ type: 'control_response', response: { subtype: 'error', request_id: frame.request_id, error: 'rename_session: title must be non-empty' } })
+        return
+      }
+      applyRename(req.title)
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id } })
     } else {
       out({ type: 'control_response', response: { subtype: 'error', request_id: frame.request_id, error: 'unsupported' } })
     }
@@ -201,12 +215,10 @@ rl.on('line', line => {
     const uuid = randomUUID()
     const stdout = `<local-command-stdout>Session renamed to: ${name}</local-command-stdout>`
     mkdirSync(join(dir, sessionId), { recursive: true })
-    writeFileSync(join(dir, sessionId, 'custom-title.json'), JSON.stringify({ customTitle: name }))
     record({ type: 'user', uuid: randomUUID(), isMeta: true, message: { role: 'user', content: '<local-command-caveat>run directly in Claude Code</local-command-caveat>' } })
     record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content: `<command-name>/rename</command-name>\n<command-args>${name}</command-args>` } })
-    record({ type: 'custom-title', customTitle: name, uuid: randomUUID() })
+    applyRename(name)
     record({ type: 'system', subtype: 'local_command', uuid, content: stdout, commandRun: { command: 'rename', args: name } })
-    out({ type: 'system', subtype: 'session_title_changed', title: name, session_id: sessionId })
     out({ type: 'assistant', session_id: sessionId, uuid, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: `Session renamed to: ${name}` }], usage: { input_tokens: 0, output_tokens: 0 } }, local_command_source: stdout, local_command_run: { command: 'rename', args: name } })
     out({ type: 'result', subtype: 'success', is_error: false, result: `Session renamed to: ${name}`, local_command: 'rename', num_turns: 0, duration_ms: 5, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: { [model]: { contextWindow: 200000 } }, session_id: sessionId })
     return
