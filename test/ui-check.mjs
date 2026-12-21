@@ -290,7 +290,7 @@ await step('effort-menu', async () => {
   await page.locator('[role="menu"]').waitFor({ timeout: 5000 })
   await rows.nth(1).click()
   await page.waitForTimeout(200)
-  await rows.filter({ hasText: /^(默认强度|Default effort)$/ }).last().click()
+  await rows.filter({ hasText: /^(低|Low)$/ }).last().click()
   await page.waitForTimeout(300)
 })
 
@@ -319,8 +319,8 @@ await step('session-model', async () => {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(300)
   }
-  // The root menu holds the model and effort panes; the model pane then lists the
-  // CLI default followed by every model the CLI offers.
+  // The root menu holds the model and effort panes; the model pane then lists
+  // every model the CLI offers.
   const openModels = async () => {
     await trigger.click()
     await page.locator('[role="menu"]').waitFor({ timeout: 5000 })
@@ -353,7 +353,7 @@ await step('session-model', async () => {
   await openRow(rowA)
   const original = await chip()
   const labels = await offered()
-  const other = labels.slice(1).find(label => label !== original)
+  const other = labels.find(label => label !== original)
   if (other === undefined) {
     console.log(`skip session-model: the CLI offers no second model (${JSON.stringify(labels)})`)
     return

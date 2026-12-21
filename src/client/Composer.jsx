@@ -751,7 +751,6 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                     icon: <IconDataOutlineRegular size={16} />,
                     submenu: [
                       { type: 'label', id: 'models-head', text: name },
-                      { id: '__model_default', label: t('model.default') },
                       ...modelList.map(m => ({ id: m.id, label: m.label })),
                     ],
                   },
@@ -760,12 +759,11 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                     label: effortLabel(effort, t),
                     icon: <IconThinkOutlineMedium size={16} />,
                     submenu: [
-                      { id: '__effort_default', label: t('effort.default') },
                       ...efforts.map(level => ({ id: level, label: effortLabel(level, t) })),
                     ],
                   }] : []),
                 ]}
-                selectedIds={[model === '' ? '__model_default' : model, effort === '' ? '__effort_default' : effort]}
+                selectedIds={[model, effort].filter(Boolean)}
                 align="end"
                 side="top"
                 portal
@@ -776,9 +774,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                 submenuBackLabel={t('menu.back')}
                 listClassName={css.modelMenu}
                 onSelect={id => {
-                  if (id === '__model_default') pickModel('')
-                  else if (id === '__effort_default') onLaunch({ effort: '' })
-                  else if (efforts.includes(id)) onLaunch({ effort: id })
+                  if (efforts.includes(id)) onLaunch({ effort: id })
                   else pickModel(id)
                   setModelOpen(false)
                 }}
