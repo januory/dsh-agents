@@ -53,6 +53,16 @@ export function createdLabel(at, t) {
   return t('hover.created', { time: `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}` })
 }
 
+export function messageClock(at, t, now = Date.now()) {
+  const d = new Date(at)
+  const n = new Date(now)
+  const pad = v => String(v).padStart(2, '0')
+  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return clock
+  const params = { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }
+  return `${d.getFullYear() === n.getFullYear() ? t('date.md', params) : t('date.ymd', params)} ${clock}`
+}
+
 export function basename(path) {
   if (typeof path !== 'string' || path === '') return ''
   const trimmed = path.replace(/[\\/]+$/, '')

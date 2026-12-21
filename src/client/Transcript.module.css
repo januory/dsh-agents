@@ -353,6 +353,32 @@
   overflow-wrap: anywhere;
 }
 
+.userActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(28px + var(--dsh-content-font-delta, 0px));
+}
+
+.userTime {
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .flowItem[data-dag-flow='user']:has(~ .flowItem[data-dag-flow='user']) .userActions {
+    opacity: 0;
+    transition: opacity 80ms ease;
+  }
+
+  .flowItem[data-dag-flow='user']:has(~ .flowItem[data-dag-flow='user']):hover .userActions,
+  .flowItem[data-dag-flow='user']:has(~ .flowItem[data-dag-flow='user']):focus-within .userActions {
+    opacity: 1;
+  }
+}
+
 .userImages,
 .toolImages {
   display: flex;

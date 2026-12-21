@@ -368,6 +368,25 @@ test('a codex turn becomes boundary markers plus ordered items with duration and
   assert.equal(content(auto).find(event => event.reason === 'compact').manual, undefined)
 })
 
+test('claude and codex user events keep their source send time', () => {
+  const claude = content(parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1_700_000_000_123), message: { role: 'user', content: 'hi' } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1_700_000_002_000), message: { content: [{ type: 'text', text: 'hello' }] } },
+  ]))
+  assert.equal(claude.find(event => event.type === 'user').ts, 1_700_000_000_123)
+  const codex = content(codexTurnToEvents({
+    id: 'turn-time',
+    status: 'completed',
+    startedAt: 1_699_999_990,
+    completedAt: 1_700_000_010,
+    items: [
+      { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hi' }], startedAtMs: 1_700_000_000_456 },
+      { type: 'agentMessage', id: 'a', text: 'hello', startedAtMs: 1_700_000_002_000 },
+    ],
+  }, 0))
+  assert.equal(codex.find(event => event.type === 'user').ts, 1_700_000_000_456)
+})
+
 test('claude user prompts open turns and turn_duration closes them', () => {
   const events = parseClaudeRecords([
     { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: [{ type: 'text', text: 'first' }] } },

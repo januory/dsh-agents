@@ -7,11 +7,38 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon, sourceColor } from './SourceIcon.jsx'
-import { basename, formatRunDuration, jsonLabels, markdownLabels, runDuration, taskStatusLabel, terminalLabels } from './labels.js'
+import { basename, formatRunDuration, jsonLabels, markdownLabels, messageClock, runDuration, taskStatusLabel, terminalLabels } from './labels.js'
 import { attachmentUrl } from './uploads.js'
 import { buildTranscript, processTitle, thinkingTitle } from './transcript-groups.js'
 import { presentationPolicyFor } from './transcript-policy.js'
 import css from './Transcript.module.css'
+
+function startOfLocalDay(at) {
+  const date = new Date(at)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+function msUntilNextLocalMidnight(at) {
+  const next = new Date(at)
+  next.setHours(24, 0, 0, 0)
+  return Math.max(next.getTime() - at, 1)
+}
+
+function useCalendarDay() {
+  const [day, setDay] = useState(() => startOfLocalDay(Date.now()))
+  useEffect(() => {
+    let timer
+    const arm = () => {
+      const now = Date.now()
+      setDay(startOfLocalDay(now))
+      timer = setTimeout(arm, msUntilNextLocalMidnight(now))
+    }
+    timer = setTimeout(arm, msUntilNextLocalMidnight(Date.now()))
+    return () => { clearTimeout(timer) }
+  }, [])
+  return day
+}
 
 const TOOL_ICONS = {
   bash: IconCodeOutlineMedium,
@@ -126,8 +153,9 @@ function UserImage({ id, single, t }) {
   )
 }
 
-const UserItem = memo(function UserItem({ event, t }) {
+const UserItem = memo(function UserItem({ event, t, clockNow }) {
   const images = event.images ?? []
+  const time = Number.isFinite(event.ts) ? event.ts : undefined
   return (
     <div className={css.userRow}>
       <div className={css.userStack}>
@@ -139,6 +167,11 @@ const UserItem = memo(function UserItem({ event, t }) {
         {event.imageCount > 0 && <div className={css.userImages}><Tag tone="quiet">{t('image.count', { n: event.imageCount })}</Tag></div>}
         {(event.text ?? '') !== '' && <UserMessageBubble className={css.userBubble}>{event.text}</UserMessageBubble>}
       </div>
+      {time !== undefined && (
+        <div className={css.userActions}>
+          <time className={css.userTime} dateTime={new Date(time).toISOString()}>{messageClock(time, t, clockNow)}</time>
+        </div>
+      )}
     </div>
   )
 })
@@ -436,9 +469,9 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
   )
 })
 
-export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice, onOpenCompaction }) {
+export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, clockNow }) {
   switch (event.type) {
-    case 'user': return <UserItem event={event} t={t} />
+    case 'user': return <UserItem event={event} t={t} clockNow={clockNow} />
     case 'assistant': return <AssistantItem event={event} t={t} />
     case 'thinking': return <ThinkingItem event={event} t={t} preview={policy?.settledReasoningPreview === true} />
     case 'tool': return <ToolItem event={event} t={t} task={task} />
@@ -657,8 +690,9 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
   const { turns } = buildTranscript(events, { policy: resolved, live: live === true })
   const [manualTurns, setManualTurns] = useState({})
   const [manualGroups, setManualGroups] = useState({})
+  const clockNow = useCalendarDay()
   const renderItem = event => (
-    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} />
+    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} clockNow={clockNow} />
   )
   const views = turns.map(turn => {
     const foldable = resolved.foldCompletedTurns && turn.closed && turn.session !== true
