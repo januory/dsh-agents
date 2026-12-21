@@ -12,9 +12,11 @@
  * @property {boolean} [archived] - the CLI's own archive state
  * @property {string} [path] - native transcript file, when the CLI keeps one
  *
- * @typedef {object} TranscriptCursor - byte boundary between transcript pages; `aligned` means a record there opens a turn.
- * @property {number} offset
+ * @typedef {object} TranscriptCursor - boundary between transcript pages; `aligned` means a record there opens a turn.
+ * @property {number|string} offset
  * @property {boolean} aligned
+ * @property {string|null} [token] - opaque provider page token
+ * @property {number} [base] - fallback timestamp for pages without one
  *
  * @typedef {object} TurnEvent - normalized, provider-independent transcript item.
  * @property {string} id - stable across streaming updates of the same item

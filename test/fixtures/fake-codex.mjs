@@ -25,6 +25,18 @@ const notify = (method, params) => out({ method, params })
 const now = () => Math.floor(Date.now() / 1000)
 const textOf = input => (input ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n')
 
+const pageOf = (rows, params, defaultDirection, keyOf = row => row.id) => {
+  const direction = params.sortDirection ?? defaultDirection
+  const ordered = direction === 'desc' ? [...rows].reverse() : rows
+  const anchor = typeof params.cursor === 'string' && params.cursor.startsWith('after:') ? decodeURIComponent(params.cursor.slice(6)) : null
+  const at = anchor === null ? -1 : ordered.findIndex(row => keyOf(row) === anchor)
+  const offset = anchor === null ? 0 : at === -1 ? ordered.length : at + 1
+  const limit = Number.isInteger(params.limit) && params.limit > 0 ? params.limit : ordered.length
+  const data = ordered.slice(offset, offset + limit)
+  const next = offset + data.length
+  return { data, nextCursor: next < ordered.length && data.length > 0 ? `after:${encodeURIComponent(keyOf(data.at(-1)))}` : null }
+}
+
 const rl = createInterface({ input: process.stdin })
 rl.on('line', line => {
   let frame
@@ -107,6 +119,96 @@ rl.on('line', line => {
           notify('item/completed', { threadId: thread.id, turnId, item: reasoning, completedAtMs: Date.now() })
           notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
         }, 80)
+        return
+      }
+      if (text === 'PAGED') {
+        const suffix = randomUUID().slice(0, 6)
+        const base = now()
+        thread.turns = Array.from({ length: 15 }, (_, index) => ({
+          id: `paged-${suffix}-${index}`,
+          status: 'completed',
+          startedAt: base + index,
+          completedAt: base + index,
+          items: [
+            { type: 'userMessage', id: `paged-${suffix}-u-${index}`, content: [{ type: 'text', text: `question ${index}` }] },
+            { type: 'agentMessage', id: `paged-${suffix}-a-${index}`, text: `answer ${index}` },
+          ],
+        }))
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 20)
+        return
+      }
+      if (text === 'APPEND_TURN' && Array.isArray(thread.turns)) {
+        const suffix = randomUUID().slice(0, 6)
+        const stamp = now()
+        thread.turns.push({
+          id: `appended-${suffix}`,
+          status: 'completed',
+          startedAt: stamp,
+          completedAt: stamp,
+          items: [
+            { type: 'userMessage', id: `appended-${suffix}-u`, content: params.input },
+            { type: 'agentMessage', id: `appended-${suffix}-a`, text: 'appended answer' },
+          ],
+        })
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 20)
+        return
+      }
+      if (text === 'OLD_TASK') {
+        const stamp = now()
+        const startedAtMs = Date.now() - 1000
+        thread.turns = [
+          {
+            id: 'old-turn-0',
+            status: 'completed',
+            startedAt: stamp,
+            completedAt: stamp,
+            items: [{ type: 'commandExecution', id: 'old-shell', command: 'sleep 99', source: 'unifiedExecStartup', status: 'inProgress', startedAtMs }],
+          },
+          {
+            id: 'old-turn-1',
+            status: 'completed',
+            startedAt: stamp + 1,
+            completedAt: stamp + 1,
+            items: [{ type: 'agentMessage', id: 'old-a1', text: 'first' }],
+          },
+          {
+            id: 'old-turn-2',
+            status: 'completed',
+            startedAt: stamp + 2,
+            completedAt: stamp + 2,
+            items: [{ type: 'agentMessage', id: 'old-a2', text: 'second' }],
+          },
+        ]
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 20)
+        return
+      }
+      if (text === 'SETTLE_OLD_TASK') {
+        const shell = thread.turns?.find(turn => turn.id === 'old-turn-0')?.items?.find(item => item.id === 'old-shell')
+        if (shell !== undefined) {
+          shell.status = 'completed'
+          shell.completedAtMs = Date.now()
+        }
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 20)
         return
       }
       if (text === 'TASKS') {
@@ -355,14 +457,39 @@ rl.on('line', line => {
       return
     case 'thread/turns/list': {
       const thread = threads.get(params.threadId)
+      let rows
       if (thread?.liveTurn) {
         const live = thread.liveTurn
-        reply(id, { data: [{ id: live.id, status: live.status, startedAt: live.startedAt, items: [] }], nextCursor: null })
+        rows = [{ id: live.id, status: live.status, startedAt: live.startedAt, items: [] }]
       } else if (Array.isArray(thread?.turns)) {
-        reply(id, { data: thread.turns, nextCursor: null })
+        rows = thread.turns
       } else {
-        reply(id, { data: [{ items: thread?.items ?? [] }], nextCursor: null })
+        rows = [{ id: `turn:${thread?.id ?? params.threadId}`, items: thread?.items ?? [] }]
       }
+      const page = pageOf(rows, params, 'desc')
+      reply(id, { data: page.data, nextCursor: page.nextCursor })
+      return
+    }
+    case 'thread/items/list': {
+      const thread = threads.get(params.threadId)
+      let rows
+      if (thread?.liveTurn) {
+        const live = thread.liveTurn
+        rows = [{ id: live.id, items: live.item === undefined ? [] : [live.item] }]
+      } else if (Array.isArray(thread?.turns)) {
+        rows = thread.turns
+      } else {
+        rows = [{ id: `turn:${thread?.id ?? params.threadId}`, items: thread?.items ?? [] }]
+      }
+      if (params.turnId !== undefined && params.turnId !== null) rows = rows.filter(turn => turn.id === params.turnId)
+      const entries = rows.flatMap(turn => (turn.items ?? []).map(item => ({
+        turnId: turn.id,
+        item,
+        ...(item.startedAtMs === undefined ? {} : { startedAtMs: item.startedAtMs }),
+        ...(item.completedAtMs === undefined ? {} : { completedAtMs: item.completedAtMs }),
+      })))
+      const page = pageOf(entries, params, 'asc', entry => `${entry.turnId}:${entry.item?.id ?? ''}`)
+      reply(id, { data: page.data, nextCursor: page.nextCursor })
       return
     }
     case 'mcpServerStatus/list':

@@ -29,8 +29,12 @@ const SANDBOX_POLICIES = {
 }
 const LIST_PAGE = 200
 const LIST_MAX_PAGES = 10
-const ITEMS_PAGE = 500
-const ITEMS_MAX_PAGES = 8
+const TURNS_PAGE = 10
+const REFRESH_MAX_PAGES = 8
+const TASK_TURNS = 2
+const TASK_ITEM_LIMIT = 100
+const TASK_ITEM_MAX_PAGES = 20
+const TASK_ITEM_TYPES = new Set(['commandExecution', 'collabAgentToolCall', 'subAgentActivity'])
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer']
 const ALL_SOURCE_KINDS = [...SOURCE_KINDS, 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown']
 
@@ -152,6 +156,7 @@ export function createCodexProvider(config) {
   const turnIds = new Map()
   const threadUsage = new Map()
   const threadTasks = new Map()
+  const threadTaskItems = new Map()
   const threadEvidence = new Map()
   const processItems = new Map()
   const ownThreads = new Set()
@@ -159,7 +164,8 @@ export function createCodexProvider(config) {
   const watchedThreads = new Set()
   const watchTimers = new Map()
 
-  function rolloutFile(id) {
+  function rolloutFile(id, knownPath) {
+    if (typeof knownPath === 'string' && knownPath !== '' && existsSync(knownPath)) return knownPath
     const root = join(home ?? join(homedir(), '.codex'), 'sessions')
     if (!existsSync(root)) return undefined
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
@@ -169,8 +175,8 @@ export function createCodexProvider(config) {
   }
 
   // Reopened threads have no live token report; the rollout's last token_count carries the same buckets.
-  function diskUsage(id) {
-    const file = rolloutFile(id)
+  function diskUsage(id, knownPath) {
+    const file = rolloutFile(id, knownPath)
     if (file === undefined) return undefined
     let info
     for (const line of tailText(file, 256 * 1024).text.split('\n')) {
@@ -511,26 +517,96 @@ export function createCodexProvider(config) {
     return threads
   }
 
-  async function readTurns(rpc, threadId) {
-    const turns = []
-    let cursor
+  async function readTurnsPage(rpc, threadId, cursor, limit = TURNS_PAGE) {
     try {
-      for (let page = 0; page < ITEMS_MAX_PAGES; page++) {
-        const response = await rpc.request('thread/turns/list', { threadId, itemsView: 'full', limit: ITEMS_PAGE, sortDirection: 'asc', ...(cursor === undefined ? {} : { cursor }) })
-        turns.push(...(response.data ?? []))
-        if (!response.nextCursor) break
-        cursor = response.nextCursor
-      }
-      return turns
+      const response = await rpc.request('thread/turns/list', {
+        threadId,
+        itemsView: 'full',
+        limit,
+        sortDirection: 'desc',
+        ...(cursor === undefined || cursor === null ? {} : { cursor }),
+      })
+      return { turns: response.data ?? [], nextCursor: response.nextCursor ?? null }
     } catch (error) {
       if (!/not supported|unknown method|-32601/i.test(messageOf(error))) throw error
-      const { thread } = await rpc.request('thread/read', { threadId, includeTurns: true })
-      return thread.turns ?? []
+      return null
     }
   }
 
-  async function readItems(rpc, threadId) {
-    return (await readTurns(rpc, threadId)).flatMap(turn => turn.items ?? [])
+  function cursorOf(response, base) {
+    const oldest = response.turns.at(-1)
+    return {
+      offset: typeof oldest?.id === 'string' ? oldest.id : '',
+      aligned: true,
+      token: response.nextCursor,
+      base,
+    }
+  }
+
+  async function loadTailPage(rpc, threadId, base) {
+    const response = await readTurnsPage(rpc, threadId)
+    if (response === null) {
+      const { thread } = await rpc.request('thread/read', { threadId, includeTurns: true })
+      return { turns: thread.turns ?? [], cursor: null, hasEarlier: false }
+    }
+    return {
+      turns: [...response.turns].reverse(),
+      cursor: cursorOf(response, base),
+      hasEarlier: response.nextCursor !== null && response.turns.length > 0,
+    }
+  }
+
+  async function readOlderPage(rpc, threadId, before) {
+    const token = before?.token
+    if (typeof token !== 'string' || token === '') return { events: [], cursor: null, hasEarlier: false }
+    const response = await readTurnsPage(rpc, threadId, token)
+    if (response === null || response.turns.length === 0) return { events: [], cursor: null, hasEarlier: false }
+    const base = Number.isFinite(before?.base) ? before.base : 0
+    const turns = [...response.turns].reverse()
+    rememberTurnItems(threadId, turns)
+    return {
+      events: turns.flatMap(turn => codexTurnToEvents(turn, base)),
+      cursor: cursorOf(response, base),
+      hasEarlier: response.nextCursor !== null,
+    }
+  }
+
+  async function readRefreshPage(rpc, threadId, from) {
+    const base = Number.isFinite(from?.base) ? from.base : 0
+    let turns
+    let cursor = from
+    let hasEarlier = Boolean(from?.token)
+    if (typeof from?.offset === 'string' && from.offset !== '') {
+      const collected = []
+      let cursorToken
+      for (let page = 0; page < REFRESH_MAX_PAGES; page++) {
+        const response = await readTurnsPage(rpc, threadId, cursorToken)
+        if (response === null) break
+        const anchor = response.turns.findIndex(turn => turn.id === from.offset)
+        if (anchor !== -1) {
+          collected.push(...response.turns.slice(0, anchor + 1))
+          turns = collected.reverse()
+          break
+        }
+        collected.push(...response.turns)
+        if (!response.nextCursor) break
+        cursorToken = response.nextCursor
+      }
+    }
+    if (turns === undefined) {
+      const tail = await loadTailPage(rpc, threadId, base)
+      turns = tail.turns
+      cursor = tail.cursor
+      hasEarlier = tail.hasEarlier
+    }
+    const live = liveThreads.get(threadId)
+    const merged = live === undefined ? turns : mergeLiveTurns(turns, live)
+    rememberTurnItems(threadId, merged)
+    return {
+      events: merged.flatMap(turn => codexTurnToEvents(turn, base)),
+      cursor,
+      hasEarlier,
+    }
   }
 
   function usageFromReport(report) {
@@ -571,6 +647,75 @@ export function createCodexProvider(config) {
     }
   }
 
+  function taskItemKey(item) {
+    if (typeof item.id === 'string' && item.id !== '') return item.id
+    if (item.type === 'subAgentActivity' && typeof item.agentThreadId === 'string') return `${item.type}:${item.agentThreadId}:${item.kind ?? ''}`
+    return `${item.type}:${item.startedAtMs ?? item.completedAtMs ?? ''}:${item.status ?? ''}`
+  }
+
+  function rememberTurnItems(threadId, turns) {
+    let items = threadTaskItems.get(threadId)
+    if (items === undefined) {
+      items = new Map()
+      threadTaskItems.set(threadId, items)
+    }
+    const fresh = []
+    for (const turn of turns) {
+      for (const item of turn?.items ?? []) {
+        if (!TASK_ITEM_TYPES.has(item?.type)) continue
+        items.set(taskItemKey(item), { item, turnId: turn.id })
+        fresh.push(item)
+      }
+    }
+    if (fresh.length > 0) recordEvidence(fresh)
+  }
+
+  function recomputeThreadTasks(threadId, now = Date.now()) {
+    const stored = threadTaskItems.get(threadId)
+    const items = stored === undefined ? [] : [...stored.values()].map(entry => entry.item)
+    const fresh = tasksFromCodexItems(items, now)
+    const tasks = mergeCodexTasks(threadTasks.get(threadId) ?? [], fresh, now)
+    threadTasks.set(threadId, tasks)
+    return tasks
+  }
+
+  function taskTurnMap(threadId) {
+    const out = new Map()
+    const stored = threadTaskItems.get(threadId)
+    if (stored === undefined) return out
+    for (const { item, turnId } of stored.values()) {
+      if (typeof turnId !== 'string' || turnId === '') continue
+      const id = item.type === 'subAgentActivity' ? (item.agentThreadId ?? item.id) : item.id
+      if (typeof id === 'string' && id !== '') out.set(id, turnId)
+    }
+    return out
+  }
+
+  async function refreshTurnTaskItems(rpc, threadId, turnId) {
+    let cursor
+    for (let page = 0; page < TASK_ITEM_MAX_PAGES; page++) {
+      const response = await rpc.request('thread/items/list', {
+        threadId,
+        turnId,
+        limit: TASK_ITEM_LIMIT,
+        ...(cursor === undefined ? {} : { cursor }),
+      })
+      const items = []
+      for (const entry of response?.data ?? []) {
+        const item = entry?.item
+        if (item === null || typeof item !== 'object' || !TASK_ITEM_TYPES.has(item.type)) continue
+        items.push({
+          ...item,
+          ...(Number.isFinite(item.startedAtMs) || !Number.isFinite(entry.startedAtMs) ? {} : { startedAtMs: entry.startedAtMs }),
+          ...(Number.isFinite(item.completedAtMs) || !Number.isFinite(entry.completedAtMs) ? {} : { completedAtMs: entry.completedAtMs }),
+        })
+      }
+      if (items.length > 0) rememberTurnItems(threadId, [{ id: turnId, items }])
+      if (!response?.nextCursor) break
+      cursor = response.nextCursor
+    }
+  }
+
   async function descendantThreads(rpc, parentId) {
     try {
       return await listAllThreads(rpc, { ancestorThreadId: parentId, sourceKinds: ALL_SOURCE_KINDS })
@@ -606,7 +751,7 @@ export function createCodexProvider(config) {
     const running = active || (thread.status === undefined && evidence?.status === 'running')
     const fallbackDone = thread.status?.type === 'idle' || thread.status?.type === 'notLoaded'
     const lastTurnCompleted = !running && (evidence === undefined ? fallbackDone : evidence.status === 'completed')
-    const used = threadUsage.get(thread.id) ?? diskUsage(thread.id)
+    const used = threadUsage.get(thread.id) ?? diskUsage(thread.id, thread.path)
     const tokens = used === undefined ? 0 : (used.inputTokens ?? 0) + (used.outputTokens ?? 0) + (used.cacheReadTokens ?? 0) + (used.cacheWriteTokens ?? 0)
     const nickname = typeof thread.agentNickname === 'string' && thread.agentNickname.trim() !== '' ? thread.agentNickname.trim() : undefined
     const role = typeof thread.agentRole === 'string' && thread.agentRole.trim() !== '' ? thread.agentRole.trim() : undefined
@@ -637,22 +782,21 @@ export function createCodexProvider(config) {
   async function loadThread(rpc, id, options = {}) {
     const { thread } = await rpc.request('thread/read', { threadId: id })
     if (options.watchLive === true && thread?.status?.type === 'active') await watchThread(rpc, id)
-    const persistedTurns = await readTurns(rpc, id)
-    const live = liveThreads.get(id)
-    const turns = live === undefined ? persistedTurns : mergeLiveTurns(persistedTurns, live)
     const base = (thread.createdAt ?? 0) * 1000
+    const tail = await loadTailPage(rpc, id, base)
+    const live = liveThreads.get(id)
+    const turns = live === undefined ? tail.turns : mergeLiveTurns(tail.turns, live)
     const events = []
     const entries = []
     for (const turn of turns) {
       entries.push(...(turn.items ?? []))
       events.push(...codexTurnToEvents(turn, base))
     }
-    recordEvidence(entries)
-    const counted = threadUsage.get(id) ?? diskUsage(id)
+    rememberTurnItems(id, turns)
+    const counted = threadUsage.get(id) ?? diskUsage(id, thread.path)
     const usage = counted === undefined ? null : { ...counted, turns: entries.filter(item => item.type === 'userMessage').length, steps: entries.filter(item => item.type === 'agentMessage').length }
-    const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(entries))
-    threadTasks.set(id, tasks)
-    return { thread, events, usage, tasks }
+    const tasks = recomputeThreadTasks(id)
+    return { thread, events, usage, tasks, cursor: tail.cursor, hasEarlier: tail.hasEarlier }
   }
 
   async function ensureLoaded(rpc, threadId) {
@@ -807,10 +951,11 @@ export function createCodexProvider(config) {
     },
 
     async readTranscript(id, page) {
-      if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
       const rpc = await ensure()
-      const { thread, events, usage, tasks } = await loadThread(rpc, id)
-      return { session: summary(thread), events, usage, tasks }
+      if (page?.before !== undefined) return readOlderPage(rpc, id, page.before)
+      if (page?.from !== undefined) return readRefreshPage(rpc, id, page.from)
+      const { thread, events, usage, tasks, cursor, hasEarlier } = await loadThread(rpc, id)
+      return { session: summary(thread), events, usage, tasks, cursor, hasEarlier }
     },
 
     async subagentCatalog(parentSessionId) {
@@ -843,19 +988,40 @@ export function createCodexProvider(config) {
     },
 
     async readSubagentTranscript(parentSessionId, childId, page) {
-      if (page !== undefined && page !== null) return { events: [], cursor: null, hasEarlier: false }
       const rpc = await ensure()
-      const { thread, events, usage, tasks } = await loadThread(rpc, childId, { watchLive: true })
-      return { session: summary(thread), events, usage, tasks, subagent: subagentEntryOf(thread, parentSessionId) }
+      if (page?.before !== undefined) return readOlderPage(rpc, childId, page.before)
+      if (page?.from !== undefined) return readRefreshPage(rpc, childId, page.from)
+      const { thread, events, usage, tasks, cursor, hasEarlier } = await loadThread(rpc, childId, { watchLive: true })
+      return { session: summary(thread), events, usage, tasks, subagent: subagentEntryOf(thread, parentSessionId), cursor, hasEarlier }
     },
 
     async tasks(id) {
       const rpc = await ensure()
-      const items = await readItems(rpc, id)
-      recordEvidence(items)
-      const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(items))
-      threadTasks.set(id, tasks)
-      return tasks
+      const recent = await readTurnsPage(rpc, id, undefined, TASK_TURNS)
+      if (recent === null) {
+        const { thread } = await rpc.request('thread/read', { threadId: id, includeTurns: true })
+        const items = (thread.turns ?? []).flatMap(turn => turn.items ?? [])
+        recordEvidence(items)
+        const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(items))
+        threadTasks.set(id, tasks)
+        return tasks
+      }
+      const turns = [...recent.turns].reverse()
+      rememberTurnItems(id, turns)
+      const recentTurnIds = new Set(turns.map(turn => turn.id))
+      const current = recomputeThreadTasks(id)
+      const runningTurns = new Map()
+      const turnsByTask = taskTurnMap(id)
+      for (const task of current) {
+        if (task.status !== 'running') continue
+        const turnId = turnsByTask.get(task.id)
+        if (typeof turnId === 'string' && turnId !== '' && !recentTurnIds.has(turnId)) runningTurns.set(turnId, true)
+      }
+      if (runningTurns.size > 0) {
+        for (const turnId of runningTurns.keys()) await refreshTurnTaskItems(rpc, id, turnId)
+        return recomputeThreadTasks(id)
+      }
+      return current
     },
 
     async startTurn(request, sink) {
