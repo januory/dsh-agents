@@ -8,14 +8,14 @@ import { mergeLaunchOptions, providerWorkspaceNames, providerWorkspaceOrder, pro
 test('readState tolerates a state file without workspaces', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
   const file = join(dir, 'state.json')
-  writeFileSync(file, JSON.stringify({ settings: { providers: { claude: { model: 'x' } } }, sessions: {} }))
+  writeFileSync(file, JSON.stringify({ settings: { sessions: { 'claude:s1': { model: 'x' } } }, sessions: {} }))
   const state = readState(file)
   assert.deepEqual(state.workspaces, {})
   assert.deepEqual(state.workspaceOrder, {})
   assert.deepEqual(state.workspaceNames, {})
   assert.deepEqual(providerWorkspaceNames(state, 'claude'), {})
   assert.deepEqual(providerWorkspaces(state, 'claude'), [])
-  assert.equal(state.settings.providers.claude.model, 'x')
+  assert.deepEqual(sessionOptions(state, 'claude', 's1'), { permissionMode: '', model: 'x', effort: '' })
 })
 
 test('reportedCapacity keeps positive windows per model across a state round trip', () => {

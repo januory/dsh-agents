@@ -77,7 +77,6 @@ export class AgentCliController {
       subagentsError: null,
       seq: 0,
     })
-    this.settings = createSnapshotStore({ providers: {}, loaded: false, error: null })
     this.sidebar = createSidebarStore()
     this.sourceChanged = () => {}
     this.pollTimer = undefined
@@ -117,7 +116,7 @@ export class AgentCliController {
   async init() {
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('online', this.onOnline)
-    await Promise.all([this.loadProviders(), this.loadSettings()])
+    await this.loadProviders()
     const source = this.view.getSnapshot().source
     if (source !== 'dsh') this.setSource(source)
   }
@@ -136,8 +135,8 @@ export class AgentCliController {
     return this.sessions.getSnapshot().byProvider[provider] ?? emptyBucket()
   }
 
-  async loadProviders(force) {
-    const answer = await this.call('providers', force === true ? true : undefined)
+  async loadProviders() {
+    const answer = await this.call('providers')
     this.providers.update(d => {
       d.loaded = true
       if (answer.ok) {
@@ -145,23 +144,6 @@ export class AgentCliController {
         d.error = null
       } else d.error = answer.error
     })
-  }
-
-  async loadSettings() {
-    const answer = await this.call('settings')
-    this.settings.update(d => {
-      d.loaded = true
-      if (answer.ok) {
-        d.providers = answer.providers
-        d.error = null
-      } else d.error = answer.error
-    })
-  }
-
-  async saveSettings(providers) {
-    const answer = await this.call('saveSettings', { providers })
-    if (answer.ok) await this.loadSettings()
-    return answer
   }
 
   async refreshModels(provider) {

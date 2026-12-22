@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TurnManager } from '../src/turns.js'
 import { AgentCliRegistry } from '../src/registry.js'
-import { applyOverlay, providerSettings, readState, setSessionUnread, writeState } from '../src/store.js'
+import { applyOverlay, readState, setSessionUnread, writeState } from '../src/store.js'
 import { headTail, tailRecords } from '../src/providers/files.js'
 
 function fakeProvider(overrides = {}) {
@@ -229,10 +229,9 @@ test('store overlays unread flags without overriding native titles or archive st
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agents-store-'))
   const path = join(dir, 'state.json')
   try {
-    assert.deepEqual(readState(path), { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} })
+    assert.deepEqual(readState(path), { settings: { sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} })
     const state = readState(path)
     state.sessions['claude:s1'] = { title: 'mine', hidden: true, unread: true }
-    state.settings.providers.claude = { permissionMode: 'plan', model: 'opus' }
     writeState(state, path)
     const loaded = readState(path)
     const summary = applyOverlay({ provider: 'claude', id: 's1', title: 'native', archived: true }, loaded)
@@ -240,8 +239,6 @@ test('store overlays unread flags without overriding native titles or archive st
     assert.equal(summary.archived, true)
     assert.equal(summary.hidden, undefined)
     assert.equal(summary.unread, true)
-    assert.deepEqual(providerSettings(loaded, 'claude'), { permissionMode: 'plan', model: 'opus' })
-    assert.deepEqual(providerSettings(loaded, 'codex'), { permissionMode: '', model: '' })
     const other = applyOverlay({ provider: 'claude', id: 's2', title: 'native', archived: false }, loaded)
     assert.equal(other.title, 'native')
     assert.equal(other.archived, false)

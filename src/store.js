@@ -16,7 +16,7 @@ export function statePath() {
   return join(harnessHome(), STORE_DIR, 'state.json')
 }
 
-const EMPTY = { settings: { providers: {}, sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} }
+const EMPTY = { settings: { sessions: {} }, sessions: {}, workspaces: {}, workspaceOrder: {}, workspaceNames: {}, capacity: {} }
 
 function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -27,7 +27,7 @@ export function readState(path = statePath()) {
   const parsed = JSON.parse(readFileSync(path, 'utf8'))
   const root = record(parsed)
   return {
-    settings: { providers: record(record(root.settings).providers), sessions: record(record(root.settings).sessions) },
+    settings: { sessions: record(record(root.settings).sessions) },
     sessions: record(root.sessions),
     workspaces: record(root.workspaces),
     workspaceOrder: record(root.workspaceOrder),
@@ -138,17 +138,9 @@ export function normalizeWorkspaceOrder(list) {
   return out
 }
 
-export function providerSettings(state, provider) {
-  const value = record(state.settings.providers[provider])
-  return {
-    permissionMode: typeof value.permissionMode === 'string' ? value.permissionMode : '',
-    model: typeof value.model === 'string' ? value.model : '',
-  }
-}
-
 /**
- * Launch options one session chose for itself, on top of the provider default.
- * An empty value means "not chosen", so the next tier decides.
+ * Launch options one session chose for itself. An empty value means "not
+ * chosen", so the request or CLI default decides.
  * @param {object} state
  * @param {string} provider
  * @param {string} sessionId

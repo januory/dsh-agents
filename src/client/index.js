@@ -6,7 +6,6 @@ import { EN, NS, ZH } from './locales.js'
 import { SourceSwitcher } from './SourceSwitcher.jsx'
 import { SessionList } from './SessionList.jsx'
 import { ConversationPage } from './ConversationPage.jsx'
-import { SettingsSection } from './SettingsSection.jsx'
 import { SourceHeaderPortal } from './SourceHeaderPortal.jsx'
 
 export const inject = ['slots', 'locale', 'remote', 'layout', 'uiWorkspace']
@@ -15,7 +14,6 @@ const PANEL_ID = 'agent-cli'
 
 export function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-agents: dictionaries')
-  const t = ctx.locale.bind(NS)
   const controller = new AgentCliController(async (method, ...args) => {
     const namespace = ctx.get(`remote.${NAMESPACE}`)
     if (namespace === undefined) return { ok: false, transport: true, error: 'agent-cli remote is not mounted' }
@@ -65,7 +63,6 @@ export function apply(ctx) {
     agentTranscriptPolicy: transcriptPrefs.policy,
     agentVscode: vscode,
     agentHost: host,
-    agentSettings: controller.settings,
     agentModels: controller.models,
     agentChrome: controller.chrome,
     agentSidebar: controller.sidebar,
@@ -90,7 +87,6 @@ export function apply(ctx) {
     setGroupBy: mode => controller.setGroupBy(mode),
     setShowArchived: value => controller.setShowArchived(value),
     refresh: provider => controller.refreshSessions(provider),
-    refreshProviders: () => controller.loadProviders(true),
     rename: (provider, sessionId, title) => controller.rename(provider, sessionId, title),
     archive: (provider, sessionId, cwd, archived) => controller.archive(provider, sessionId, cwd, archived),
     addWorkspace: (provider, path) => controller.addWorkspace(provider, path),
@@ -116,7 +112,6 @@ export function apply(ctx) {
     mcp: (provider, sessionId, cwd, op, payload) => controller.mcp(provider, sessionId, cwd, op, payload),
     compactionSummary: (provider, sessionId, boundaryId) => controller.compactionSummary(provider, sessionId, boundaryId),
     sidebar: controller.sidebar.actions,
-    saveSettings: providers => controller.saveSettings(providers),
   }
   const injected = () => ({ hooks, ...callbacks })
 
@@ -131,14 +126,6 @@ export function apply(ctx) {
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS, inject: injected }, ConversationPage)),
       ctx.slots.inject('sidebar.session.action', () => ctx.slots.register({ name: 'sidebar.session.action', id: 'dsh-agents', order: 100, locale: NS, inject: injected }, SourceSwitcher)),
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'dsh-agents-source', locale: NS, inject: injected }, SourceHeaderPortal)),
-      ctx.slots.inject('settings.section', () => ctx.slots.register({
-        name: 'settings.section',
-        id: 'dsh-agents',
-        order: 40,
-        locale: NS,
-        label: () => t('settings.title'),
-        inject: injected,
-      }, SettingsSection)),
     ]
 
     // The foreign list shadows the shipped browsing region only while a

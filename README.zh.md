@@ -17,9 +17,9 @@ dsh plugin --profile web add @januory/dsh-agents
   sidebar.workspaces  会话列表              agentCliProviders 注册表
   main                转录 + 输入框         Remote "agentCli"（Typert，JSON）
   shell.overlay       标题栏下拉框          TurnManager：seq 缓冲，轮询
-  settings.section    默认选项              claude：JSONL + claude -p stream-json
+  输入框粘贴          图片缩略图            claude：JSONL + claude -p stream-json
                                             codex： app-server JSON-RPC
-  输入框粘贴          图片缩略图            /api/agent-cli.upload|attachment
+                                            /api/agent-cli.upload|attachment
 ```
 
 ## 配置

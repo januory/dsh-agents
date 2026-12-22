@@ -36,7 +36,7 @@ function latestTurnErrorRendered(events, turn) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentSettings, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, consumeEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, consumeEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -45,7 +45,6 @@ export function ConversationPage(props) {
   const panelId = useId()
   const providers = useAgentProviders(s => s.list)
   const bucket = useAgentSessions(s => s.byProvider[source])
-  const defaults = useAgentSettings(s => s.providers[source])
   const models = useAgentModels(s => s.byProvider[source])
   const session = transcript.session
   const isChild = transcript.childId !== null && transcript.childId !== undefined
@@ -67,9 +66,9 @@ export function ConversationPage(props) {
     state: transcript.subagentsError !== null ? 'error' : transcript.subagentsLoaded ? 'ready' : transcript.subagentsLoading ? 'loading' : 'idle',
     error: transcript.subagentsError,
   }), [transcript.subagentsError, transcript.subagentsLoaded, transcript.subagentsLoading])
-  // Each session carries its own model and mode; an empty pick keeps the provider default.
+  // Each session carries its own model and mode; an empty pick keeps the CLI default.
   const chosen = useAgentView(s => s.launch[source]?.[session?.id ?? ''])
-  const launch = { permissionMode: chosen?.permissionMode || defaults?.permissionMode || '', model: chosen?.model || defaults?.model || '', effort: chosen?.effort || defaults?.effort || '' }
+  const launch = { permissionMode: chosen?.permissionMode || '', model: chosen?.model || '', effort: chosen?.effort || '' }
   const provider = providers.find(p => p.id === source)
   const name = provider?.label ?? source
   const isNew = session === null && !transcript.loading && !isChild

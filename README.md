@@ -17,9 +17,9 @@ client (lib/client.js)                    host (src/index.js)
   sidebar.workspaces  session list          agentCliProviders registry
   main                transcript+composer   Remote "agentCli" (Typert, JSON)
   shell.overlay       header dropdown       TurnManager: seq buffer, polled
-  settings.section    defaults              claude: JSONL + claude -p stream-json
+  composer paste      image thumbnails      claude: JSONL + claude -p stream-json
                                             codex:  app-server JSON-RPC
-  composer paste      image thumbnails      /api/agent-cli.upload|attachment
+                                            /api/agent-cli.upload|attachment
 ```
 
 ## Config

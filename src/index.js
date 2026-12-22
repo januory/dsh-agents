@@ -7,7 +7,7 @@ import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote
 import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
-import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerSettings, providerWorkspaceNames, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
+import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerWorkspaceNames, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
 import { createClaudeProvider } from './providers/claude.js'
 import { createCodexProvider } from './providers/codex.js'
 import { expandHome } from './providers/cli.js'
@@ -108,10 +108,10 @@ export function apply(ctx, config) {
     return (provider.permissionModes ?? []).includes(mode) || (provider.permissionAliases ?? []).includes(mode)
   }
 
-  // Richest tier first: this request, the session's own saved choice, then the provider default.
+  // Richest tier first: this request, then the session's own saved choice.
   function launchOptions(provider, requested, sessionId) {
     const state = readState()
-    const options = mergeLaunchOptions([requested, sessionId === undefined ? undefined : sessionOptions(state, provider.id, sessionId), providerSettings(state, provider.id)])
+    const options = mergeLaunchOptions([requested, sessionId === undefined ? undefined : sessionOptions(state, provider.id, sessionId)])
     if (options.permissionMode !== '' && !supportsPermissionMode(provider, options.permissionMode)) {
       throw new Error(`agent-cli: ${provider.id} does not support permission mode "${options.permissionMode}"`)
     }
@@ -119,9 +119,8 @@ export function apply(ctx, config) {
   }
 
   const service = {
-    async providers(force) {
+    async providers() {
       try {
-        if (force === true) detected.clear()
         const providers = []
         for (const provider of registry.list()) {
           const status = await detect(provider)
@@ -543,7 +542,7 @@ export function apply(ctx, config) {
     },
     /**
      * Record the launch options one session chose for itself. A patch value of ''
-     * clears that option, leaving the provider default to decide.
+     * clears that option, leaving the CLI default to decide.
      */
     saveSessionOptions(providerId, sessionId, patch) {
       try {
@@ -564,36 +563,6 @@ export function apply(ctx, config) {
         else state.settings.sessions[key] = next
         writeState(state)
         return { ok: true, options: next }
-      } catch (error) {
-        return failure(error)
-      }
-    },
-    settings() {
-      try {
-        const state = readState()
-        const providers = {}
-        for (const provider of registry.list()) providers[provider.id] = providerSettings(state, provider.id)
-        return { ok: true, providers }
-      } catch (error) {
-        return failure(error)
-      }
-    },
-    saveSettings(settings) {
-      try {
-        const state = readState()
-        const incoming = settings?.providers ?? {}
-        for (const provider of registry.list()) {
-          const value = incoming[provider.id]
-          if (value === undefined) continue
-          const permissionMode = typeof value.permissionMode === 'string' ? value.permissionMode : ''
-          if (permissionMode !== '' && !supportsPermissionMode(provider, permissionMode)) throw new Error(`agent-cli: ${provider.id} does not support permission mode "${permissionMode}"`)
-          state.settings.providers[provider.id] = {
-            permissionMode,
-            model: typeof value.model === 'string' ? value.model.trim() : '',
-          }
-        }
-        writeState(state)
-        return { ok: true }
       } catch (error) {
         return failure(error)
       }

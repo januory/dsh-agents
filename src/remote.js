@@ -35,7 +35,7 @@ function invocation(method, parameters = []) {
 }
 
 export const INVOCATIONS = [
-  invocation('providers', [jsonParameter('force', { optional: true })]),
+  invocation('providers'),
   invocation('sessions', [jsonParameter('provider')]),
   invocation('activeTurns', [jsonParameter('provider')]),
   invocation('models', [jsonParameter('provider')]),
@@ -65,8 +65,6 @@ export const INVOCATIONS = [
   invocation('reorderWorkspaces', [jsonParameter('provider'), jsonParameter('paths')]),
   invocation('renameWorkspace', [jsonParameter('provider'), jsonParameter('path'), jsonParameter('name')]),
   invocation('saveSessionOptions', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('patch')]),
-  invocation('settings'),
-  invocation('saveSettings', [jsonParameter('settings')]),
 ]
 
 /**

@@ -634,7 +634,7 @@ await step('workspace-pin', async () => {
   // render it, then remove it through the row menu (host round-trip).
   const stateFile = join(out, 'home', 'agent-cli', 'state.json')
   mkdirSync(join(out, 'home', 'agent-cli'), { recursive: true })
-  const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { settings: { providers: {} }, sessions: {}, workspaces: {} }
+  const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { settings: { sessions: {} }, sessions: {}, workspaces: {} }
   state.workspaces ??= {}
   state.workspaces.claude = [...(state.workspaces.claude ?? []).filter(w => w.path !== dir), { path: dir, addedAt: Date.now() }]
   writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`)
@@ -1526,23 +1526,6 @@ await step('rail-fallback', async () => {
   await toggle.click()
   await page.waitForTimeout(1500)
   await page.locator('[data-dsh-agents-source] button[aria-label="切换工作区"], [data-dsh-agents-source] button[aria-label="Switch workspace"]').first().waitFor({ timeout: 5000 })
-})
-
-await step('settings', async () => {
-  const candidates = page.getByText(/^(更多|More)$/)
-  let lowest = null
-  let lowestY = -1
-  for (let i = 0; i < await candidates.count(); i++) {
-    const box = await candidates.nth(i).boundingBox()
-    if (box !== null && box.y > lowestY) { lowestY = box.y; lowest = candidates.nth(i) }
-  }
-  await lowest.click()
-  await page.waitForTimeout(600)
-  await page.getByText(/^(设置|Settings)$/).first().click()
-  await page.waitForTimeout(1000)
-  await page.getByText(/^(Agent CLI sessions|Agent CLI 会话)$/).first().click()
-  await page.waitForTimeout(800)
-  await shot('ui-09-settings')
 })
 
 await step('sidebar-expand', async () => {
