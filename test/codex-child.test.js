@@ -66,7 +66,8 @@ test('codex resolves by name, detects, and serves turns through one app-server',
     assert.equal(detected.command, join(s.dir, windows ? 'fake-codex.cmd' : 'fake-codex'))
     assert.equal(detected.version, '0.0.0-fake')
     assert.equal(detected.authenticated, true)
-    assert.deepEqual(await s.provider.listModels(), [{ id: 'fake-codex', label: 'Fake Codex', description: undefined, efforts: ['low', 'medium'], defaultEffort: 'medium' }])
+    assert.deepEqual(await s.provider.listModels(), [{ id: 'fake-codex', label: 'Fake Codex', description: undefined, efforts: ['low', 'medium'], defaultEffort: 'medium', isDefault: true }])
+    assert.deepEqual(await s.provider.launchDefaults(), { model: 'fake-codex', permissionMode: 'ask-for-approval', effort: 'high' })
     assert.equal(s.servers(), 1)
 
     const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })

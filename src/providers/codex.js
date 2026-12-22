@@ -27,6 +27,15 @@ const SANDBOX_POLICIES = {
   'workspace-write': { type: 'workspaceWrite' },
   'danger-full-access': { type: 'dangerFullAccess' },
 }
+
+function permissionModeFromConfig(config) {
+  const approval = config.approval_policy ?? 'on-request'
+  const sandbox = config.sandbox_mode ?? 'workspace-write'
+  if (sandbox === 'danger-full-access' && approval === 'never') return 'full-access'
+  if (sandbox === 'read-only') return 'read-only'
+  if (sandbox === 'workspace-write' && approval === 'on-request') return config.approvals_reviewer === 'auto_review' ? 'approve-for-me' : 'ask-for-approval'
+  return undefined
+}
 const LIST_PAGE = 200
 const LIST_MAX_PAGES = 10
 const TURNS_PAGE = 10
@@ -932,7 +941,22 @@ export function createCodexProvider(config) {
         description: m.description ?? undefined,
         efforts: (m.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort),
         defaultEffort: m.defaultReasoningEffort ?? undefined,
+        isDefault: m.isDefault === true,
       }))
+    },
+
+    async launchDefaults() {
+      const rpc = await ensure()
+      const response = await rpc.request('config/read', { includeLayers: false })
+      const config = response.config ?? {}
+      const permissionMode = permissionModeFromConfig(config)
+      const model = typeof config.model === 'string' && config.model !== '' ? config.model : undefined
+      const effort = typeof config.model_reasoning_effort === 'string' && config.model_reasoning_effort !== '' ? config.model_reasoning_effort : undefined
+      return {
+        ...(model !== undefined ? { model } : {}),
+        ...(permissionMode !== undefined ? { permissionMode } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+      }
     },
 
     async listSessions() {

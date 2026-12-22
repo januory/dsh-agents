@@ -219,15 +219,23 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     if (isNew) onCwdChange?.(cwd)
   }, [isNew, cwd, onCwdChange])
   useEffect(() => { autoGrow(area.current) }, [text])
-  const modes = useMemo(() => ['', ...(provider?.permissionModes ?? [])], [provider?.permissionModes])
+  const modes = useMemo(() => provider?.permissionModes ?? [], [provider?.permissionModes])
+  const modelDefaults = models?.defaults ?? {}
   const permissionMode = launch?.permissionMode ?? ''
+  const defaultPermissionMode = typeof modelDefaults.permissionMode === 'string' && modes.includes(modelDefaults.permissionMode) ? modelDefaults.permissionMode : ''
+  const effectivePermissionMode = permissionMode !== '' ? permissionMode : defaultPermissionMode
   const model = launch?.model ?? ''
   const modelList = models?.list ?? []
-  const modelLabel = model === '' ? t('model.default') : (modelList.find(m => m.id === model)?.label ?? model)
-  const ModeGlyph = MODE_GLYPHS[permissionMode] ?? PermissionIconWorkspaceWriteMedium
+  const defaultModel = modelList.find(m => m.id === modelDefaults.model) ?? modelList.find(m => m.isDefault)
+  const chosenModel = model === '' ? undefined : modelList.find(m => m.id === model)
+  const activeModel = chosenModel ?? defaultModel ?? modelList[0]
+  const modelLabel = chosenModel?.label ?? (model === '' ? (activeModel?.label ?? t('page.model')) : model)
+  const ModeGlyph = MODE_GLYPHS[effectivePermissionMode] ?? PermissionIconWorkspaceWriteMedium
   const effort = launch?.effort ?? ''
-  const activeModel = modelList.find(m => m.id === model) ?? modelList[0]
   const efforts = activeModel?.efforts?.length ? activeModel.efforts : (provider?.reasoningEfforts ?? [])
+  const defaultEffort = [modelDefaults.effort, activeModel?.defaultEffort].find(value => typeof value === 'string' && value !== '' && (efforts.length === 0 || efforts.includes(value))) ?? ''
+  const effectiveEffort = effort !== '' ? effort : defaultEffort
+  const modelChipText = effectiveEffort === '' ? modelLabel : `${modelLabel} · ${effortLabel(effectiveEffort, t)}`
   const blocked = disabledReason !== undefined || provider?.available === false
   const needsWorkspace = isNew && cwd === ''
   const readyImages = attachments.filter(item => item.status === 'ready')
@@ -339,7 +347,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     if (claim.op === 'unsupported') { notify(t('command.unsupported', { name: claim.name }), false); return }
     if (claim.op === 'pwd') { notify(sessionCwd === '' ? '?' : sessionCwd, false); return }
     if (claim.op === 'status') {
-      notify(t('command.status', { id: session?.id ?? '-', cwd: sessionCwd, model: modelLabel, mode: modeLabel(permissionMode, t) }), false)
+      notify(t('command.status', { id: session?.id ?? '-', cwd: sessionCwd, model: modelLabel, mode: modeLabel(effectivePermissionMode, t) }), false)
       return
     }
     if (claim.op === 'model') {
@@ -352,7 +360,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
     }
     if (claim.op === 'permissions') {
       const options = modes.filter(Boolean).map(mode => modeLabel(mode, t))
-      if (claim.arg === '') { notify(t('command.permissionsCurrent', { mode: modeLabel(permissionMode, t), list: options.join(', ') }), false); return }
+      if (claim.arg === '') { notify(t('command.permissionsCurrent', { mode: modeLabel(effectivePermissionMode, t), list: options.join(', ') }), false); return }
       const hit = (provider?.permissionModes ?? []).find(mode => mode === claim.arg || modeLabel(mode, t) === claim.arg)
       if (hit === undefined) { notify(t('command.unknownPermission', { name: claim.arg }), false); return }
       onLaunch({ permissionMode: hit })
@@ -710,7 +718,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                 open={modeOpen}
                 onClose={() => setModeOpen(false)}
                 items={modes.map(mode => ({
-                  id: mode === '' ? '__default' : mode,
+                  id: mode,
                   label: (
                     <span className={css.modeItem}>
                       <span className={css.modeItemName}>{modeLabel(mode, t)}</span>
@@ -719,7 +727,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                   ),
                   icon: (() => { const Glyph = MODE_GLYPHS[mode] ?? PermissionIconWorkspaceWriteMedium; return <Glyph size={16} /> })(),
                 }))}
-                selectedId={permissionMode === '' ? '__default' : permissionMode}
+                selectedId={effectivePermissionMode}
                 align="start"
                 side="top"
                 portal
@@ -727,13 +735,13 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                 returnFocus={() => modeChip.current}
                 listClassName={css.menu}
                 onSelect={id => {
-                  onLaunch({ permissionMode: id === '__default' ? '' : id })
+                  onLaunch({ permissionMode: id })
                   setModeOpen(false)
                 }}
                 anchor={(
                   <button ref={modeChip} type="button" className={css.chip} aria-label={t('mode.label')} aria-haspopup="menu" aria-expanded={modeOpen} disabled={blocked} onClick={() => setModeOpen(v => !v)}>
                     <span className={css.chipIcon} aria-hidden><ModeGlyph size={16} /></span>
-                    <span className={css.chipLabel}>{modeLabel(permissionMode, t)}</span>
+                    <span className={css.chipLabel}>{modeLabel(effectivePermissionMode, t)}</span>
                     <IconChevronDownOutlineRegular size={14} className={cx(css.chevron, modeOpen && css.chevronOpen)} />
                   </button>
                 )}
@@ -756,14 +764,14 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                   },
                   ...(efforts.length > 0 ? [{
                     id: '__effort_pane',
-                    label: effortLabel(effort, t),
+                    label: effectiveEffort === '' ? t('effort.label') : effortLabel(effectiveEffort, t),
                     icon: <IconThinkOutlineMedium size={16} />,
                     submenu: [
                       ...efforts.map(level => ({ id: level, label: effortLabel(level, t) })),
                     ],
                   }] : []),
                 ]}
-                selectedIds={[model, effort].filter(Boolean)}
+                selectedIds={[model !== '' ? model : (defaultModel?.id ?? ''), effectiveEffort].filter(Boolean)}
                 align="end"
                 side="top"
                 portal
@@ -779,9 +787,9 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
                   setModelOpen(false)
                 }}
                 anchor={(
-                  <button ref={modelChip} type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel} onClick={() => { onRefreshModels?.(); setModelOpen(v => !v) }}>
+                  <button ref={modelChip} type="button" className={css.chip} aria-label={t('page.model')} aria-haspopup="menu" aria-expanded={modelOpen} disabled={blocked} title={modelChipText} onClick={() => { onRefreshModels?.(); setModelOpen(v => !v) }}>
                     <IconDataOutlineRegular size={16} className={css.modelIcon} />
-                    <span className={css.chipLabel}>{efforts.length > 0 ? `${modelLabel} · ${effortLabel(effort, t)}` : modelLabel}</span>
+                    <span className={css.chipLabel}>{modelChipText}</span>
                     <IconChevronDownOutlineRegular size={14} className={cx(css.chevron, modelOpen && css.chevronOpen)} />
                   </button>
                 )}

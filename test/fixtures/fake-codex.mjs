@@ -54,7 +54,7 @@ rl.on('line', line => {
       reply(id, { account: { type: 'chatgpt', email: 'fake@example.com', planType: 'plus' }, requiresOpenaiAuth: false })
       return
     case 'model/list':
-      reply(id, { data: [{ model: 'fake-codex', displayName: 'Fake Codex', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' }], nextCursor: null })
+      reply(id, { data: [{ model: 'fake-codex', displayName: 'Fake Codex', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' }], nextCursor: null })
       return
     case 'thread/list': {
       const sourceOf = thread => typeof thread.source === 'string' ? thread.source : thread.source?.custom
@@ -407,7 +407,7 @@ rl.on('line', line => {
       reply(id, { marketplaces: [{ name: 'local', plugins: [{ id: 'p1', name: 'plugin-one', installed: true, interface: { displayName: 'Plugin One', shortDescription: 'Does things' } }] }] })
       return
     case 'config/read':
-      reply(id, { config: { model: 'fake-codex', approval_policy: 'on-request', sandbox_mode: 'workspace-write' }, origins: {} })
+      reply(id, { config: { model: 'fake-codex', approval_policy: 'on-request', sandbox_mode: 'workspace-write', model_reasoning_effort: 'high' }, origins: {} })
       return
     case 'account/usage/read':
       reply(id, { summary: { lifetimeTokens: 1234 }, threadUsage: { threadId: params.threadId, estimatedUsageCreditsMicros: 5, groups: [] } })

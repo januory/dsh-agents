@@ -155,7 +155,7 @@ rl.on('line', line => {
   if (frame.type === 'control_request') {
     const req = frame.request ?? {}
     if (req.subtype === 'initialize') {
-      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'fake-model', displayName: 'Fake' }] } } })
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'default', resolvedModel: 'fake-model', displayName: 'Default' }, { value: 'fake-model', resolvedModel: 'fake-model', displayName: 'Fake' }], current_permission_mode: 'default' } } })
       out({ type: 'system', subtype: 'init', session_id: sessionId, model, cwd, claude_code_version: '0.0.0-fake', permissionMode: 'default' })
     } else if (req.subtype === 'interrupt') {
       hanging = false

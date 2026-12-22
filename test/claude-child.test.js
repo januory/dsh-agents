@@ -80,6 +80,18 @@ async function waitTask(provider, sessionId, taskId, status, timeout = 5000, rea
   throw new Error(`task ${taskId} never reached ${status}: ${JSON.stringify(provider.tasks(sessionId))}`)
 }
 
+test('model catalog marks the CLI default model and launch defaults', async () => {
+  const s = setup()
+  try {
+    mkdirSync(s.home, { recursive: true })
+    writeFileSync(join(s.home, 'settings.json'), JSON.stringify({ effortLevel: 'xhigh' }))
+    assert.deepEqual(await s.provider.listModels(), [{ id: 'fake-model', label: 'Fake', description: undefined, isDefault: true }])
+    assert.deepEqual(await s.provider.launchDefaults(), { model: 'fake-model', permissionMode: 'manual', effort: 'xhigh' })
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('one child serves successive turns; a background task outlives the turn and leaves a record', async () => {
   const s = setup()
   try {

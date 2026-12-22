@@ -9,6 +9,7 @@ import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'plan', 'dontAsk', 'manual', 'bypassPermissions']
+const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024
 const TRANSCRIPT_PAGE_BYTES = 1024 * 1024
 const MAX_TASK_OUTPUT_BYTES = 128 * 1024
@@ -297,11 +298,25 @@ export function createClaudeProvider(config) {
     return summary
   }
 
+  function defaultEffort() {
+    const fromEnv = process.env.CLAUDE_CODE_EFFORT_LEVEL
+    let value = typeof fromEnv === 'string' && fromEnv.trim() !== '' ? fromEnv : undefined
+    if (value === undefined) {
+      try {
+        const fromSettings = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8'))?.effortLevel
+        if (typeof fromSettings === 'string') value = fromSettings
+      } catch {}
+    }
+    if (value === undefined) return undefined
+    const normalized = value.trim().toLowerCase()
+    return REASONING_EFFORTS.includes(normalized) ? normalized : undefined
+  }
+
   let catalogCache
   async function probeCatalog() {
     if (catalogCache !== undefined && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache.promise
     const command = resolveCommand(commandName)
-    if (command === undefined) return { models: [], commands: [] }
+    if (command === undefined) return { models: [], commands: [], defaults: {} }
     const promise = new Promise(resolve => {
       let done = false
       const finish = catalog => {
@@ -321,9 +336,17 @@ export function createClaudeProvider(config) {
           const frame = parseJsonLine(line)
           if (frame?.type !== 'control_response') return
           const response = frame.response?.response
-          const models = Array.isArray(response?.models)
-            ? response.models.filter(m => typeof m.value === 'string' && m.value !== 'default').map(m => ({ id: m.value, label: m.displayName ?? m.value, description: m.description }))
-            : []
+          const entries = Array.isArray(response?.models) ? response.models.filter(m => typeof m.value === 'string') : []
+          const defaultResolved = entries.find(m => m.value === 'default')?.resolvedModel
+          const defaultModel = defaultResolved === undefined ? undefined : entries.find(m => m.value !== 'default' && m.resolvedModel === defaultResolved)?.value
+          const models = entries
+            .filter(m => m.value !== 'default')
+            .map(m => ({
+              id: m.value,
+              label: m.displayName ?? m.value,
+              description: m.description,
+              ...(defaultModel !== undefined && m.value === defaultModel ? { isDefault: true } : {}),
+            }))
           const commands = Array.isArray(response?.commands)
             ? response.commands.filter(c => typeof c?.name === 'string' && c.name !== '').map(c => ({
               name: c.name,
@@ -331,15 +354,23 @@ export function createClaudeProvider(config) {
               hint: typeof c.argumentHint === 'string' ? c.argumentHint : '',
             }))
             : []
-          finish({ models, commands })
+          const currentMode = response?.current_permission_mode
+          const permissionMode = currentMode === 'default' ? 'manual' : (PERMISSION_MODES.includes(currentMode) ? currentMode : undefined)
+          const effort = defaultEffort()
+          const defaults = {
+            ...(defaultModel !== undefined ? { model: defaultModel } : {}),
+            ...(permissionMode !== undefined ? { permissionMode } : {}),
+            ...(effort !== undefined ? { effort } : {}),
+          }
+          finish({ models, commands, defaults })
           child.endInput()
         },
-        onExit: () => finish({ models: [], commands: [] }),
-        onError: () => finish({ models: [], commands: [] }),
+        onExit: () => finish({ models: [], commands: [], defaults: {} }),
+        onError: () => finish({ models: [], commands: [], defaults: {} }),
       })
       const timer = setTimeout(() => {
         child.kill()
-        finish({ models: [], commands: [] })
+        finish({ models: [], commands: [], defaults: {} })
       }, 20_000)
       timer.unref?.()
       child.write(`${JSON.stringify({ type: 'control_request', request_id: 'dsh-catalog', request: { subtype: 'initialize', hooks: {} } })}\n`)
@@ -1054,7 +1085,7 @@ export function createClaudeProvider(config) {
     permissionModes: PERMISSION_MODES,
     // Proven against the CLI: /goal, /compact and /rename parse from stream-json input; /plan reports unavailable in print mode.
     commands: ['goal', 'compact', 'rename'],
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    reasoningEfforts: REASONING_EFFORTS,
 
     async detect() {
       const command = resolveCommand(commandName)
@@ -1086,6 +1117,10 @@ export function createClaudeProvider(config) {
 
     async listModels() {
       return (await probeCatalog()).models
+    },
+
+    async launchDefaults() {
+      return (await probeCatalog()).defaults
     },
 
     async listCommands() {

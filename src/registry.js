@@ -76,7 +76,8 @@
  * @property {(sessionId: string, page?: { before?: TranscriptCursor, from?: TranscriptCursor }) => Promise<{ session?: SessionSummary, events: TurnEvent[], tasks?: object[], usage?: object, cursor?: TranscriptCursor, hasEarlier?: boolean }>} readTranscript
  * @property {(sessionId: string, boundaryId: string) => Promise<string | null>} [compactionSummary] - the summary a compaction boundary wrote for the model
  * @property {(request: TurnRequest, sink: TurnSink) => Promise<TurnHandle>} startTurn
- * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string }[]>} [listModels]
+ * @property {() => Promise<{ id: string, label: string, description?: string, efforts?: string[], defaultEffort?: string, isDefault?: boolean }[]>} [listModels]
+ * @property {() => Promise<{ model?: string, permissionMode?: string, effort?: string }>} [launchDefaults]
  * @property {() => Promise<{ name: string, description?: string, hint?: string }[]>} [listCommands] - native commands the CLI reports for this transport
  * @property {readonly string[]} [permissionModes]
  * @property {readonly string[]} [permissionAliases] - older mode ids still accepted from saved settings

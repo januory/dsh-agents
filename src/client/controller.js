@@ -171,7 +171,7 @@ export class AgentCliController {
   async loadModels(provider, force) {
     const bucket = this.models.getSnapshot().byProvider[provider]
     if (bucket !== undefined && bucket.loaded && force !== true) return
-    this.models.update(d => { d.byProvider[provider] ??= { list: [], loaded: false, loading: false } })
+    this.models.update(d => { d.byProvider[provider] ??= { list: [], commands: [], defaults: {}, loaded: false, loading: false } })
     this.models.update(d => { d.byProvider[provider].loading = true })
     const answer = await this.call('models', provider)
     if (this.disposed) return
@@ -182,6 +182,7 @@ export class AgentCliController {
       if (answer.ok) {
         entry.list = answer.models
         entry.commands = answer.commands ?? []
+        entry.defaults = answer.defaults ?? {}
       }
     })
   }

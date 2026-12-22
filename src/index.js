@@ -172,7 +172,8 @@ export function apply(ctx, config) {
         const provider = registry.get(providerId)
         const models = provider.listModels === undefined ? [] : await provider.listModels()
         const commands = provider.listCommands === undefined ? [] : await provider.listCommands()
-        return { ok: true, models, commands }
+        const defaults = provider.launchDefaults === undefined ? {} : await provider.launchDefaults().catch(() => ({}))
+        return { ok: true, models, commands, defaults }
       } catch (error) {
         return failure(error)
       }
