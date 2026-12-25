@@ -582,6 +582,9 @@ export class ClaudeLive {
     this.sessionId = undefined
     this.steerCount = 0
     this.hookCount = 0
+    this.compacting = false
+    this.compactionRound = 0
+    this.compactionActive = undefined
   }
 
   start(text, images) {
@@ -603,6 +606,10 @@ export class ClaudeLive {
           this.sink.emit({ id: `${this.turnKey}:meta`, type: 'meta', ts: time, model: frame.model, cwd: frame.cwd, version: frame.claude_code_version, permissionMode: frame.permissionMode })
         } else if (frame.subtype === 'hook_response') {
           this.#hookResponse(frame, time)
+        } else if (frame.subtype === 'status') {
+          this.#status(frame, time)
+        } else if (frame.subtype === 'compact_boundary') {
+          this.#compactBoundary(frame, time)
         }
         return
       case 'stream_event':
@@ -627,6 +634,43 @@ export class ClaudeLive {
 
   #emit(item) {
     this.sink.emit(item)
+  }
+
+  settle() {
+    this.compacting = false
+    this.#settleCompaction(Date.now())
+  }
+
+  #settleCompaction(time) {
+    if (this.compactionActive === undefined) return
+    this.sink.emit({ id: `${this.turnKey}:compact:${this.compactionActive}`, type: 'compaction', ts: time, status: 'done' })
+    this.compactionActive = undefined
+  }
+
+  #status(frame, time) {
+    if (frame.status === 'compacting') {
+      if (this.compacting) return
+      this.compacting = true
+      this.compactionRound += 1
+      this.compactionActive = this.compactionRound
+      this.sink.emit({ id: `${this.turnKey}:compact:${this.compactionRound}`, type: 'compaction', ts: time, status: 'running' })
+      return
+    }
+    this.compacting = false
+    if (frame.compact_result !== 'failed') return
+    const round = this.compactionActive ?? (this.compactionRound += 1)
+    this.compactionActive = undefined
+    const error = typeof frame.compact_error === 'string' && frame.compact_error.trim() !== '' ? frame.compact_error : undefined
+    this.sink.emit({ id: `${this.turnKey}:compact:${round}`, type: 'compaction', ts: time, status: 'error', ...(error === undefined ? {} : { error }) })
+  }
+
+  #compactBoundary(frame, time) {
+    const meta = frame.compact_metadata ?? frame.compactMetadata ?? {}
+    if (meta.trigger === 'manual') return
+    this.compacting = false
+    this.#settleCompaction(time)
+    const id = typeof frame.uuid === 'string' && frame.uuid !== '' ? frame.uuid : `${this.turnKey}:compact:landed:${this.compactionRound}`
+    this.sink.emit({ id, type: 'turn', ts: time, phase: 'end', reason: 'compact' })
   }
 
   #hookResponse(frame, time) {

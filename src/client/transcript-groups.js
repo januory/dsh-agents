@@ -186,6 +186,8 @@ function visibleEvent(event) {
       return true
     case 'turn':
       return event.reason === 'compact'
+    case 'compaction':
+      return event.status === 'running' || event.status === 'error'
     default:
       return false
   }
@@ -404,7 +406,7 @@ function buildTurn(raw, key, policy, deferred) {
           entries.push({ kind: 'interaction', key: `interaction:${event.id}`, event, foldable: false })
           continue
         }
-        if (event.type !== 'turn' && event.type !== 'context') evidence = true
+        if (event.type !== 'turn' && event.type !== 'context' && event.type !== 'compaction') evidence = true
         if (group === null) {
           group = {
             kind: 'process',

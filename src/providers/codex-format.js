@@ -242,7 +242,9 @@ export function codexItemToEvent(item, ts, done) {
     case 'plan':
       return { id, type: 'assistant', ts, text: item.text ?? '', done }
     case 'contextCompaction':
-      return done ? { id, type: 'turn', ts, phase: 'end', reason: 'compact' } : undefined
+      return done
+        ? { id, type: 'turn', ts, phase: 'end', reason: 'compact' }
+        : { id: `${id}:compaction`, type: 'compaction', ts, status: 'running' }
     case 'collabAgentToolCall':
       return { id, type: 'tool', ts, name: item.tool ?? 'agent', input: { prompt: item.prompt, receivers: item.receiverThreadIds }, status: done ? toolStatus(item.status) : 'running' }
     case 'hookPrompt': {

@@ -470,6 +470,39 @@ test('a manual compaction after a clipped reply stays outside the implicit turn'
   assert.deepEqual(turns[1].entries.map(entry => entry.kind), ['compact'])
 })
 
+test('automatic compaction progress is visible only while running or failed', () => {
+  const progress = (status, id = 'k:compact:1') => ({ id, type: 'compaction', ts: 1250, status })
+  const { turns } = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    progress('running'),
+    tool('c1', 1400, 'Bash', { command: 'ls' }),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed'), live: true })
+  assert.deepEqual(turns[0].entries.map(entry => entry.kind), ['input', 'process', 'reply'])
+  assert.deepEqual(turns[0].entries[1].events.map(event => event.id), ['k:compact:1', 'c1'])
+
+  const hidden = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    progress('done'),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed'), live: true })
+  assert.deepEqual(hidden.turns[0].entries.map(entry => entry.kind), ['input', 'reply'])
+
+  const failed = buildTranscript([
+    start('t1', 1000),
+    user('u1', 1100),
+    progress('error'),
+    assistant('a1', 1500, 'done'),
+    end('t1', 2000),
+  ], { policy: presentationPolicyFor('detailed'), live: true })
+  assert.deepEqual(failed.turns[0].entries.map(entry => entry.kind), ['input', 'process', 'reply'])
+  assert.deepEqual(failed.turns[0].entries[1].events.map(event => event.id), ['k:compact:1'])
+})
+
 test('automatic compaction stays inside the turn process group like dsh', () => {
   const { turns } = buildTranscript([
     start('t1', 1000),

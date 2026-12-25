@@ -492,6 +492,7 @@ export function createClaudeProvider(config) {
     turn.settled = true
     clearTimeout(turn.killTimer)
     entry.current = undefined
+    turn.live.settle()
     turn.sink.finish(result)
     armIdle(entry)
   }

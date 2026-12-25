@@ -849,6 +849,12 @@ export function createCodexProvider(config) {
     const finish = result => {
       if (settled) return
       settled = true
+      for (const [id, item] of items) {
+        if (item.type !== 'compaction' || item.status !== 'running') continue
+        const done = { ...item, ts: Date.now(), status: 'done' }
+        items.set(id, done)
+        sink.emit(done)
+      }
       turnIds.delete(threadId)
       routers.delete(threadId)
       sink.finish(result)
@@ -865,8 +871,14 @@ export function createCodexProvider(config) {
         switch (method) {
           case 'item/started':
           case 'item/completed': {
-            const mapped = codexItemToEvent(params.item, Date.now(), method === 'item/completed')
+            const completed = method === 'item/completed'
+            const mapped = codexItemToEvent(params.item, Date.now(), completed)
             if (mapped === undefined) return
+            if (params.item?.type === 'contextCompaction' && completed) {
+              const progress = { id: `${mapped.id}:compaction`, type: 'compaction', ts: Date.now(), status: 'done' }
+              items.set(progress.id, progress)
+              sink.emit(progress)
+            }
             const event = options.manualCompact === true && mapped.type === 'turn' && mapped.reason === 'compact' ? { ...mapped, manual: true } : mapped
             const merged = mergeTurnEvent(items.get(event.id), event)
             items.set(event.id, merged)
@@ -1099,6 +1111,11 @@ export function createCodexProvider(config) {
         }
         const event = codexItemToEvent(item, ts, done)
         if (event === undefined) return
+        if (item.type === 'contextCompaction' && done) {
+          const progress = { id: `${event.id}:compaction`, type: 'compaction', ts, status: 'done' }
+          items.set(progress.id, progress)
+          emit(progress)
+        }
         const merged = mergeTurnEvent(items.get(event.id), event)
         items.set(event.id, merged)
         if (item.type === 'commandExecution' && item.processId) processItems.set(item.processId, { threadId, itemId: event.id })
@@ -1107,6 +1124,12 @@ export function createCodexProvider(config) {
       const finish = result => {
         if (settled) return
         settled = true
+        for (const [id, item] of items) {
+          if (item.type !== 'compaction' || item.status !== 'running') continue
+          const done = { ...item, ts: Date.now(), status: 'done' }
+          items.set(id, done)
+          emit(done)
+        }
         turnIds.delete(threadId)
         for (const pending of approvals.values()) pending.resolve({ decision: 'cancel' })
         approvals.clear()

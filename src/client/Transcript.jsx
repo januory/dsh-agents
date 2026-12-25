@@ -396,6 +396,29 @@ function TurnErrorItem({ message }) {
   )
 }
 
+/** dsh CommandStatusRow: automatic compaction while it runs or after it failed. */
+function CompactProgress({ event, t }) {
+  const error = event.status === 'error'
+  const summary = error
+    ? (typeof event.error === 'string' && event.error.trim() !== '' ? event.error : t('turn.compact.failed'))
+    : t('turn.compact.running')
+  return (
+    <div className={css.compactRow} data-state={event.status} data-compaction-progress>
+      {!error && <span className={css.visuallyHidden}>{t('row.running')}</span>}
+      <div className={css.compactProgress}>
+        <span className={css.compactLeading} aria-hidden>
+          <span className={css.compactContextIcon}><IconApiOutlineRegular /></span>
+        </span>
+        <span className={css.compactTitle}>{t('turn.compact.command')}</span>
+        <span className={css.compactSep} aria-hidden />
+        <span className={css.compactSummary} data-error={error || undefined}>
+          {error ? summary : <TextShimmer active>{summary}</TextShimmer>}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 /** dsh CompactionItem: a row that opens the checkpoint summary in the sidebar. */
 function CompactItem({ event, t, onOpenCompaction }) {
   return (
@@ -532,12 +555,13 @@ export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, o
     case 'question': return <QuestionItem event={event} t={t} onQuestion={onQuestion} onChoice={onChoice} />
     case 'error': return event.turnError === true ? <TurnErrorItem message={event.message} /> : <ErrorItem event={event} />
     case 'turn': return event.reason === 'compact' ? <CompactItem event={event} t={t} onOpenCompaction={onOpenCompaction} /> : null
+    case 'compaction': return <CompactProgress event={event} t={t} />
     default: return null
   }
 }
 
 function flowKind(event) {
-  if (event.type === 'turn') return 'compact'
+  if (event.type === 'turn' || event.type === 'compaction') return 'compact'
   return event.type
 }
 

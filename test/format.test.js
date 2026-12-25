@@ -232,6 +232,38 @@ test('claude live stream keeps one id per block and merges results', () => {
   assert.equal(emitted.get('k:user').text, 'hello')
 })
 
+test('claude live stream surfaces automatic compaction while it runs and lands the checkpoint', () => {
+  const emitted = new Map()
+  const sink = { emit: e => emitted.set(e.id, { ...emitted.get(e.id), ...e }), setSession: () => {}, finish: () => {} }
+  const live = new ClaudeLive(sink, { turnKey: 'k' })
+  live.start('hello')
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', status: 'compacting', uuid: 'st1' })
+  assert.deepEqual(emitted.get('k:compact:1'), { id: 'k:compact:1', type: 'compaction', ts: emitted.get('k:compact:1').ts, status: 'running' })
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', status: 'compacting', uuid: 'st2' })
+  assert.equal([...emitted.values()].filter(e => e.type === 'compaction').length, 1)
+  live.onFrame({ type: 'system', subtype: 'compact_boundary', session_id: 's', uuid: 'b1', compact_metadata: { trigger: 'auto' } })
+  assert.equal(emitted.get('k:compact:1').status, 'done')
+  assert.deepEqual(emitted.get('b1'), { id: 'b1', type: 'turn', ts: emitted.get('b1').ts, phase: 'end', reason: 'compact' })
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', status: null, compact_result: 'success' })
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', status: 'compacting', uuid: 'st3' })
+  assert.ok(emitted.get('k:compact:2'))
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', uuid: 'st4', status: null, compact_result: 'failed', compact_error: 'context too large' })
+  assert.equal(emitted.get('k:compact:2').status, 'error')
+  assert.equal(emitted.get('k:compact:2').error, 'context too large')
+  live.onFrame({ type: 'system', subtype: 'status', session_id: 's', status: 'compacting', uuid: 'st5' })
+  live.settle()
+  assert.equal(emitted.get('k:compact:3').status, 'done')
+})
+
+test('claude live stream ignores manual compact boundaries', () => {
+  const seen = []
+  const sink = { emit: e => seen.push(e), setSession: () => {}, finish: () => {} }
+  const live = new ClaudeLive(sink, { turnKey: 'k' })
+  live.start('/compact')
+  live.onFrame({ type: 'system', subtype: 'compact_boundary', session_id: 's', uuid: 'b1', compact_metadata: { trigger: 'manual' } })
+  assert.equal(seen.some(e => e.type === 'turn' && e.reason === 'compact'), false)
+})
+
 test('claude thinking streams live under one id and finalizes done', () => {
   const seen = []
   const sink = { emit: e => seen.push(e), setSession: () => {}, finish: () => {} }
@@ -284,7 +316,7 @@ test('codex items map to the normalized model', () => {
   })
   assert.equal(codexItemToEvent({ type: 'hookPrompt', id: 'h0', fragments: [{ text: '' }] }, 1, true), undefined)
   assert.equal(codexItemToEvent({ type: 'sleep', id: 'x' }, 1, true), undefined)
-  assert.equal(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, false), undefined)
+  assert.deepEqual(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, false), { id: 'c:compaction', type: 'compaction', ts: 1, status: 'running' })
   assert.deepEqual(codexItemToEvent({ type: 'contextCompaction', id: 'c' }, 1, true), { id: 'c', type: 'turn', ts: 1, phase: 'end', reason: 'compact' })
   assert.equal(codexItemToEvent({ type: 'futureThing', id: 'x' }, 1, true).name, 'futureThing')
 })

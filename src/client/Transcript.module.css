@@ -813,7 +813,8 @@
   padding: 2px 0;
 }
 
-.compactButton {
+.compactButton,
+.compactProgress {
   display: flex;
   align-items: center;
   width: 100%;
@@ -907,8 +908,13 @@
   white-space: nowrap;
 }
 
+.compactSummary[data-error] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .compactButton {
+  .compactButton,
+  .compactProgress {
     transition: none;
   }
 }

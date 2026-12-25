@@ -244,12 +244,16 @@ rl.on('line', line => {
   if (text === 'AUTOCOMPACT') {
     assistant([{ type: 'text', text: 'working' }])
     const boundary = randomUUID()
-    record({ type: 'system', subtype: 'compact_boundary', uuid: boundary, compactMetadata: { trigger: 'auto' } })
-    out({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, uuid: boundary, compactMetadata: { trigger: 'auto' } })
-    const summary = 'This session is being continued from a previous conversation that ran out of context.\nIt notes the parser skips <local-command-stdout> records.'
-    record({ type: 'user', uuid: randomUUID(), isCompactSummary: true, message: { role: 'user', content: summary } })
-    out({ type: 'user', session_id: sessionId, isCompactSummary: true, message: { role: 'user', content: [{ type: 'text', text: summary }] } })
-    setTimeout(() => { assistant([{ type: 'text', text: 'AFTER_COMPACT' }]); result('AFTER_COMPACT') }, 150)
+    out({ type: 'system', subtype: 'status', session_id: sessionId, uuid: randomUUID(), status: 'compacting' })
+    setTimeout(() => {
+      record({ type: 'system', subtype: 'compact_boundary', uuid: boundary, compactMetadata: { trigger: 'auto' } })
+      out({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, uuid: boundary, compact_metadata: { trigger: 'auto' } })
+      const summary = 'This session is being continued from a previous conversation that ran out of context.\nIt notes the parser skips <local-command-stdout> records.'
+      record({ type: 'user', uuid: randomUUID(), isCompactSummary: true, message: { role: 'user', content: summary } })
+      out({ type: 'user', session_id: sessionId, isCompactSummary: true, message: { role: 'user', content: [{ type: 'text', text: summary }] } })
+      out({ type: 'system', subtype: 'status', session_id: sessionId, uuid: randomUUID(), status: null, compact_result: 'success' })
+      setTimeout(() => { assistant([{ type: 'text', text: 'AFTER_COMPACT' }]); result('AFTER_COMPACT') }, 150)
+    }, 80)
     return
   }
   if (text === '/missing-command') {

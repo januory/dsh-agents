@@ -283,19 +283,28 @@ test('a local slash command settles from its stdout record without a result fram
   }
 })
 
-test('an auto-compaction summary that quotes a command tag does not settle the live turn', async () => {
+test('auto-compaction shows a running row live, then lands the checkpoint without settling the turn', async () => {
   const s = setup()
   try {
     const turn = await s.turns.start(s.provider, { cwd: s.cwd, text: 'AUTOCOMPACT' })
     const until = Date.now() + 3000
-    while (Date.now() < until && !s.turns.poll(turn.turnId, 0).events.some(e => e.type === 'assistant' && e.text === 'working')) await sleep(10)
-    await sleep(60)
-    const mid = s.turns.poll(turn.turnId, 0)
+    let mid
+    while (Date.now() < until) {
+      mid = s.turns.poll(turn.turnId, 0)
+      if (mid.events.some(e => e.type === 'compaction' && e.status === 'running')) break
+      await sleep(10)
+    }
     assert.equal(mid.status, 'running')
+    assert.ok(mid.events.some(e => e.type === 'compaction' && e.status === 'running'))
     assert.ok(!mid.events.some(e => e.type === 'turn' && e.reason === 'compact'))
     const done = await waitStatus(s.turns, turn.turnId, ['done'])
     assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'AFTER_COMPACT'))
-    assert.ok(!done.events.some(e => e.type === 'turn' && e.reason === 'compact'))
+    assert.ok(done.events.some(e => e.type === 'compaction' && e.status === 'done'))
+    const landed = done.events.find(e => e.type === 'turn' && e.reason === 'compact')
+    assert.ok(landed !== undefined)
+    assert.equal(landed.manual, undefined)
+    const disk = await s.provider.readTranscript(done.sessionId)
+    assert.ok(disk.events.some(e => e.type === 'turn' && e.reason === 'compact'))
   } finally {
     await s.cleanup()
   }
