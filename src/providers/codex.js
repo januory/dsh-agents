@@ -51,6 +51,14 @@ function hasReasoningText(parts) {
   return Array.isArray(parts) && parts.some(part => typeof part === 'string' && part.trim() !== '')
 }
 
+function fileChangeUpdate(previous, params, ts) {
+  const id = params.itemId
+  if (typeof id !== 'string' || id === '') return undefined
+  const changes = Array.isArray(params.changes) ? params.changes : []
+  const mapped = codexItemToEvent({ type: 'fileChange', id, changes }, previous?.ts ?? ts, false)
+  return mapped === undefined ? undefined : mergeTurnEvent(previous, mapped)
+}
+
 function mergeTurnEvent(previous, event) {
   if (previous === undefined) return event
   if (event.type === 'thinking' && previous.type === 'thinking' && event.text === '') {
@@ -885,6 +893,13 @@ export function createCodexProvider(config) {
             sink.emit(merged)
             return
           }
+          case 'item/fileChange/patchUpdated': {
+            const merged = fileChangeUpdate(items.get(params.itemId), params, Date.now())
+            if (merged === undefined) return
+            items.set(merged.id, merged)
+            sink.emit(merged)
+            return
+          }
           case 'thread/tokenUsage/updated':
             threadUsage.set(threadId, usageFromReport(params.tokenUsage))
             return
@@ -1203,6 +1218,13 @@ export function createCodexProvider(config) {
             case 'item/completed':
               put(params.item, true, ts)
               return
+            case 'item/fileChange/patchUpdated': {
+              const merged = fileChangeUpdate(items.get(params.itemId), params, Date.now())
+              if (merged === undefined) return
+              items.set(merged.id, merged)
+              emit(merged)
+              return
+            }
             case 'item/agentMessage/delta': {
               const previous = items.get(params.itemId) ?? { id: params.itemId, type: 'assistant', ts, text: '', done: false }
               const merged = { ...previous, text: (previous.text ?? '') + (params.delta ?? '') }

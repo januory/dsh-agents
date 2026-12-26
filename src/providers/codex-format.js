@@ -127,6 +127,31 @@ function mcpOutput(result, error) {
   return cap(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
 }
 
+function diffContentBytes(diff) {
+  if (typeof diff !== 'string') return 0
+  let bytes = 0
+  let start = 0
+  let inHunk = false
+  while (start <= diff.length) {
+    const end = diff.indexOf('\n', start)
+    const line = end === -1 ? diff.slice(start) : diff.slice(start, end)
+    if (line.startsWith('@@')) inHunk = true
+    else if (line[0] === '+' || line[0] === '-') {
+      if (inHunk || (!line.startsWith('+++') && !line.startsWith('---'))) bytes += line.length - 1
+    }
+    if (end === -1) break
+    start = end + 1
+  }
+  return bytes
+}
+
+function fileChangeContentBytes(changes) {
+  if (!Array.isArray(changes)) return 0
+  let bytes = 0
+  for (const change of changes) bytes += diffContentBytes(change?.diff)
+  return bytes
+}
+
 /**
  * Map one Codex app-server ThreadItem to a normalized transcript item.
  * @param {object} item
@@ -196,18 +221,22 @@ export function codexItemToEvent(item, ts, done) {
         status: done ? toolStatus(item.status) : 'running',
         isError: item.status === 'failed' || item.status === 'declined' || (typeof item.exitCode === 'number' && item.exitCode !== 0),
       }
-    case 'fileChange':
+    case 'fileChange': {
+      const changes = Array.isArray(item.changes) ? item.changes : []
+      const contentBytes = fileChangeContentBytes(changes)
       return {
         id,
         type: 'tool',
         ts,
         name: 'Edit',
-        input: { changes: (item.changes ?? []).map(change => ({ path: change.path, kind: change.kind })) },
-        structured: { changes: item.changes ?? [] },
-        output: (item.changes ?? []).map(change => `${typeof change.kind === 'string' ? change.kind : change.kind?.type ?? 'change'} ${change.path}`).join('\n'),
+        input: { changes: changes.map(change => ({ path: change.path, kind: change.kind })) },
+        structured: { changes },
+        output: changes.map(change => `${typeof change.kind === 'string' ? change.kind : change.kind?.type ?? 'change'} ${change.path}`).join('\n'),
         status: done ? toolStatus(item.status) : 'running',
         isError: item.status === 'failed' || item.status === 'declined',
+        ...(contentBytes > 0 ? { contentBytes } : {}),
       }
+    }
     case 'mcpToolCall':
       return {
         id,

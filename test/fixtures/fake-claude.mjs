@@ -256,6 +256,23 @@ rl.on('line', line => {
     }, 80)
     return
   }
+  if (text === 'WRITE') {
+    const toolId = 'toolu_write'
+    const path = join(cwd, 'written.txt')
+    const content = `${'a'.repeat(2048)}${'b'.repeat(2048)}`
+    const input = { file_path: path, content }
+    out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'message_start', message: { id: 'msg_write', role: 'assistant', model, content: [], usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } } })
+    out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: toolId, name: 'Write', input: {} } } })
+    out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: `{\"file_path\":${JSON.stringify(path)},\"content\":\"${'a'.repeat(2048)}` } } })
+    setTimeout(() => {
+      out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: `${'b'.repeat(2048)}"}` } } })
+      out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: { type: 'content_block_stop', index: 0 } })
+      assistant([{ type: 'tool_use', id: toolId, name: 'Write', input }])
+      toolResult(toolId, 'File written')
+      result('WRITE_OK')
+    }, 80)
+    return
+  }
   if (text === '/missing-command') {
     out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "/missing-command isn't available in this environment." }], usage: { input_tokens: 0, output_tokens: 0 } } })
     out({ type: 'result', subtype: 'success', is_error: false, result: "/missing-command isn't available in this environment.", num_turns: 0, duration_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, session_id: sessionId })

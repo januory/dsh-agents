@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 
@@ -335,6 +336,35 @@ rl.on('line', line => {
           notify('turn/started', { threadId: thread.id, turn: { id: turnId } })
           notify('item/started', { threadId: thread.id, item })
         }, 20)
+        return
+      }
+      if (text === 'WRITE') {
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        const itemId = 'file-1'
+        const path = join(thread.cwd ?? '/tmp', 'written.ts')
+        const firstChanges = [{ path, kind: { type: 'update', move_path: null }, diff: `@@ -1 +1 @@\n+${'x'.repeat(2048)}` }]
+        const secondChanges = [{ path, kind: { type: 'update', move_path: null }, diff: `@@ -1 +1 @@\n+${'x'.repeat(2048)}\n+${'y'.repeat(2048)}` }]
+        const item = { type: 'fileChange', id: itemId, status: 'inProgress', changes: [] }
+        thread.items.push({ type: 'userMessage', id: 'u-write', content: params.input }, item)
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('item/started', { threadId: thread.id, turnId, item })
+        }, 20)
+        setTimeout(() => {
+          notify('item/fileChange/patchUpdated', { threadId: thread.id, turnId, itemId, changes: firstChanges })
+        }, 70)
+        setTimeout(() => {
+          notify('item/fileChange/patchUpdated', { threadId: thread.id, turnId, itemId, changes: secondChanges })
+        }, 120)
+        setTimeout(() => {
+          const completed = { type: 'fileChange', id: itemId, status: 'completed', changes: secondChanges }
+          thread.items.push({ type: 'agentMessage', id: 'a-write', text: 'WRITE_OK' })
+          notify('item/completed', { threadId: thread.id, turnId, item: completed })
+          notify('item/started', { threadId: thread.id, turnId, item: { type: 'agentMessage', id: 'a-write', text: '' } })
+          notify('item/completed', { threadId: thread.id, turnId, item: { type: 'agentMessage', id: 'a-write', text: 'WRITE_OK' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 180)
         return
       }
       const answer = `echo:${text}`

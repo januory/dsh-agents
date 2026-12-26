@@ -68,6 +68,153 @@ function base64Images(content) {
   return { images, invalid }
 }
 
+const MUTATION_TOOLS = new Set(['write', 'edit', 'multiedit', 'notebookedit'])
+const CONTENT_KEYS = new Set(['content', 'old_string', 'new_string', 'new_source'])
+const PATH_KEYS = new Set(['file_path', 'notebook_path', 'path'])
+const JSON_ESCAPES = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+const KEY_BUFFER_LIMIT = 64
+const PATH_LIMIT = 4096
+
+function isMutationTool(name) {
+  return MUTATION_TOOLS.has(String(name ?? '').toLowerCase())
+}
+
+/**
+ * Decoded size of the content a file-mutation tool call carries, mirroring
+ * dsh's file-row suffix. Undefined when the call has no content field yet.
+ * @param {string} name - tool name
+ * @param {object} input - parsed tool input
+ * @returns {number|undefined}
+ */
+export function mutationContentBytes(name, input) {
+  if (!isMutationTool(name) || input === null || typeof input !== 'object') return undefined
+  let found = false
+  let bytes = 0
+  const add = value => {
+    if (typeof value !== 'string') return
+    found = true
+    bytes += value.length
+  }
+  for (const key of CONTENT_KEYS) add(input[key])
+  if (Array.isArray(input.edits)) {
+    for (const edit of input.edits) {
+      if (edit === null || typeof edit !== 'object') continue
+      add(edit.old_string)
+      add(edit.new_string)
+    }
+  }
+  return found ? bytes : undefined
+}
+
+// Streams growing tool-input JSON without re-scanning earlier chunks, tracking
+// decoded content sizes and the early file path the way dsh watches prepared args.
+class MutationJsonScanner {
+  constructor() {
+    this.outside = true
+    this.role = ''
+    this.lastSig = ''
+    this.lastKey = ''
+    this.pendingKey = undefined
+    this.keyText = ''
+    this.keyOverflow = false
+    this.valueKey = ''
+    this.stringText = ''
+    this.path = ''
+    this.pathField = undefined
+    this.escaped = false
+    this.unicodeLeft = 0
+    this.unicodeHex = ''
+    this.contentBytes = 0
+    this.hasContent = false
+  }
+
+  push(chunk) {
+    for (let index = 0; index < chunk.length; index++) this.#step(chunk[index])
+    return { contentBytes: this.contentBytes, hasContent: this.hasContent, path: this.path, pathField: this.pathField }
+  }
+
+  #step(ch) {
+    if (this.outside) {
+      if (ch === '"') {
+        this.outside = false
+        this.escaped = false
+        this.unicodeLeft = 0
+        this.stringText = ''
+        if (this.lastSig === ':') {
+          this.role = 'value'
+          this.valueKey = this.lastKey
+          if (CONTENT_KEYS.has(this.lastKey)) this.hasContent = true
+        } else {
+          this.role = 'key'
+          this.keyText = ''
+          this.keyOverflow = false
+        }
+        return
+      }
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return
+      if (ch === ':') {
+        if (this.pendingKey !== undefined) this.lastKey = this.pendingKey
+        this.pendingKey = undefined
+      } else this.pendingKey = undefined
+      this.lastSig = ch
+      return
+    }
+    if (this.unicodeLeft > 0) {
+      this.unicodeHex += ch
+      this.unicodeLeft -= 1
+      if (this.unicodeLeft === 0) {
+        const code = Number.parseInt(this.unicodeHex, 16)
+        if (Number.isFinite(code)) this.#append(String.fromCharCode(code))
+        this.unicodeHex = ''
+      }
+      return
+    }
+    if (this.escaped) {
+      this.escaped = false
+      if (ch === 'u') {
+        this.unicodeLeft = 4
+        this.unicodeHex = ''
+        return
+      }
+      this.#append(JSON_ESCAPES[ch] ?? ch)
+      return
+    }
+    if (ch === '\\') {
+      this.escaped = true
+      return
+    }
+    if (ch === '"') {
+      if (this.role === 'key') this.pendingKey = this.keyOverflow ? undefined : this.keyText
+      else if (this.role === 'value' && PATH_KEYS.has(this.valueKey)) {
+        this.path = this.stringText
+        this.pathField = this.valueKey
+      }
+      this.outside = true
+      this.role = ''
+      this.lastSig = '"'
+      this.stringText = ''
+      return
+    }
+    this.#append(ch)
+  }
+
+  #append(ch) {
+    if (this.role === 'key') {
+      if (this.keyText.length < KEY_BUFFER_LIMIT) this.keyText += ch
+      else {
+        this.keyOverflow = true
+        this.keyText = ''
+      }
+      return
+    }
+    if (this.role !== 'value') return
+    if (CONTENT_KEYS.has(this.valueKey)) {
+      this.contentBytes += 1
+      this.hasContent = true
+    } else if (PATH_KEYS.has(this.valueKey) && this.stringText.length < PATH_LIMIT) this.stringText += ch
+  }
+}
+
 export function toolImagesOf(content) {
   const { images } = base64Images(content)
   return images.length > 0 ? images : undefined
@@ -253,7 +400,8 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
         if (block.type === 'text') put({ id: record.uuid, type: 'assistant', ts: time, text: block.text ?? '', done: true })
         else if (block.type === 'thinking') put({ id: record.uuid, type: 'thinking', ts: time, text: block.thinking ?? '', done: true })
         else if (block.type === 'tool_use') {
-          put({ id: block.id, type: 'tool', ts: time, name: block.name, input: block.input ?? {}, status: 'running' })
+          const bytes = mutationContentBytes(block.name, block.input)
+          put({ id: block.id, type: 'tool', ts: time, name: block.name, input: block.input ?? {}, status: 'running', ...(bytes === undefined ? {} : { contentBytes: bytes }) })
         }
       }
       continue
@@ -585,6 +733,7 @@ export class ClaudeLive {
     this.compacting = false
     this.compactionRound = 0
     this.compactionActive = undefined
+    this.scanners = new Map()
   }
 
   start(text, images) {
@@ -711,6 +860,7 @@ export class ClaudeLive {
           const item = { id: block.id, type: 'tool', ts: time, name: block.name, input: {}, inputText: '', status: 'running' }
           this.pending.set(event.index, item)
           this.toolIds.add(block.id)
+          if (isMutationTool(block.name)) this.scanners.set(block.id, new MutationJsonScanner())
           this.#emit(item)
         }
         return
@@ -722,8 +872,16 @@ export class ClaudeLive {
         let next
         if (delta.type === 'text_delta') next = { ...item, text: item.text + (delta.text ?? '') }
         else if (delta.type === 'thinking_delta') next = { ...item, text: item.text + (delta.thinking ?? '') }
-        else if (delta.type === 'input_json_delta') next = { ...item, inputText: item.inputText + (delta.partial_json ?? '') }
-        else return
+        else if (delta.type === 'input_json_delta') {
+          const partial = delta.partial_json ?? ''
+          next = { ...item, inputText: item.inputText + partial }
+          const scanner = this.scanners.get(item.id)
+          if (scanner !== undefined) {
+            const fields = scanner.push(partial)
+            if (fields.pathField !== undefined && fields.path !== '') next.input = { ...item.input, [fields.pathField]: fields.path }
+            if (fields.hasContent) next.contentBytes = fields.contentBytes
+          }
+        } else return
         this.pending.set(event.index, next)
         this.#emit(next)
         return
@@ -734,7 +892,10 @@ export class ClaudeLive {
         if (item.type === 'tool') {
           let input = {}
           try { input = item.inputText === '' ? {} : JSON.parse(item.inputText) } catch { input = { raw: item.inputText } }
-          this.#emit({ ...item, input, inputText: undefined })
+          const scanner = this.scanners.get(item.id)
+          this.scanners.delete(item.id)
+          const bytes = mutationContentBytes(item.name, input) ?? (scanner?.hasContent ? scanner.contentBytes : undefined)
+          this.#emit({ ...item, input, inputText: undefined, ...(bytes === undefined ? {} : { contentBytes: bytes }) })
         } else this.#emit({ ...item, done: true })
         return
       }
@@ -764,9 +925,11 @@ export class ClaudeLive {
         const pending = this.#takePending('thinking')
         this.#emit({ id: pending?.id ?? frame.uuid, type: 'thinking', ts: time, text: block.thinking ?? '', done: true })
       } else if (block.type === 'tool_use') {
-        this.#takePending('tool', item => item.id === block.id)
+        const pending = this.#takePending('tool', item => item.id === block.id)
         this.toolIds.add(block.id)
-        this.#emit({ id: block.id, type: 'tool', ts: time, name: block.name, input: block.input ?? {}, inputText: undefined, status: 'running' })
+        this.scanners.delete(block.id)
+        const bytes = mutationContentBytes(block.name, block.input) ?? (pending?.contentBytes)
+        this.#emit({ id: block.id, type: 'tool', ts: time, name: block.name, input: block.input ?? {}, inputText: undefined, status: 'running', ...(bytes === undefined ? {} : { contentBytes: bytes }) })
       }
     }
     if (frame.error) this.sink.emit({ id: `${this.turnKey}:err:${frame.uuid}`, type: 'error', ts: time, message: String(frame.error) })

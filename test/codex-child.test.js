@@ -101,6 +101,30 @@ test('codex resolves by name, detects, and serves turns through one app-server',
   }
 })
 
+test('codex file patches report their growing content size as patch updates arrive', async () => {
+  const s = setup()
+  try {
+    const turn = await s.turns.start(s.provider, { cwd: s.cwd, text: 'WRITE' })
+    const until = Date.now() + 3000
+    let mid
+    while (Date.now() < until) {
+      mid = s.turns.poll(turn.turnId, 0)
+      const tool = mid.events.find(e => e.type === 'tool' && e.id === 'file-1')
+      if (tool?.contentBytes === 2048) break
+      await sleep(10)
+    }
+    const running = mid.events.find(e => e.type === 'tool' && e.id === 'file-1')
+    assert.equal(running.status, 'running')
+    assert.equal(running.contentBytes, 2048)
+    const done = await waitStatus(s.turns, turn.turnId, ['done'])
+    const tool = done.events.find(e => e.type === 'tool' && e.id === 'file-1')
+    assert.equal(tool.status, 'done')
+    assert.equal(tool.contentBytes, 4096)
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('codex keeps streamed reasoning text when the completed item has an empty summary', async () => {
   const s = setup()
   try {

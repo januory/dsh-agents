@@ -306,6 +306,9 @@ const ToolItem = memo(function ToolItem({ event, t, task }) {
   const failed = event.status === 'error' || event.isError === true
   const summary = toolSummary(event)
   const input = event.input ?? {}
+  const size = !failed && typeof event.contentBytes === 'number'
+    ? t('tool.contentSize', { kilobytes: Math.ceil(event.contentBytes / 1024) })
+    : undefined
   const background = kind === 'bash' && (task?.background === true || input.run_in_background === true)
   const output = event.output ?? (typeof event.inputText === 'string' ? event.inputText : '')
   const diff = kind === 'edit' ? diffTextOf(event) : ''
@@ -337,6 +340,12 @@ const ToolItem = memo(function ToolItem({ event, t, task }) {
     <DisclosureRow
       icon={<Icon size={14} />}
       title={summary}
+      collapsedContent={size === undefined ? undefined : (
+        <>
+          <span className={css.toolSep} aria-hidden />
+          <span className={css.toolSize}>{size}</span>
+        </>
+      )}
       open={open}
       expandable
       expandOnRowClick

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readUpload } from '../src/uploads.js'
 import { solidPng } from './png.mjs'
-import { ClaudeLive, claudeUsageOf, mergeTasks, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
+import { ClaudeLive, claudeUsageOf, mergeTasks, mutationContentBytes, normalizeTaskStatus, parseClaudeRecords, summarizeClaude, taskNotificationOf, tasksFromRecords } from '../src/providers/claude-format.js'
 import { codexItemStamp, codexItemToEvent, codexThreadSummary, codexTurnToEvents, orderCodexItems } from '../src/providers/codex-format.js'
 import { buildTranscript } from '../src/client/transcript-groups.js'
 import { presentationPolicyFor } from '../src/client/transcript-policy.js'
@@ -201,6 +201,61 @@ test('claude summary prefers custom title over ai title and first prompt', () =>
   assert.equal(summarizeClaude({ path: '/p/x.jsonl', id: 'x', head: [head[0]], tail: [], size: 10, mtimeMs: 6000 }).title, 'first prompt')
 })
 
+test('claude disk records and mutation tool inputs carry their content size', () => {
+  assert.equal(mutationContentBytes('Write', { file_path: '/p/a', content: 'hello' }), 5)
+  assert.equal(mutationContentBytes('Edit', { file_path: '/p/a', old_string: 'a', new_string: 'bc' }), 3)
+  assert.equal(mutationContentBytes('MultiEdit', { file_path: '/p/a', edits: [{ old_string: 'ab', new_string: 'c' }, { old_string: 'd', new_string: 'ef' }] }), 6)
+  assert.equal(mutationContentBytes('NotebookEdit', { notebook_path: '/p/a', new_source: 'xyz' }), 3)
+  assert.equal(mutationContentBytes('Write', { file_path: '/p/a', content: '' }), 0)
+  assert.equal(mutationContentBytes('Write', { file_path: '/p/a' }), undefined)
+  assert.equal(mutationContentBytes('Bash', { command: 'echo hi', content: 'not a write' }), undefined)
+
+  const events = content(parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: 'go' } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1100), message: { content: [{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: '/p/a', content: 'hello' } }] } },
+    { type: 'assistant', uuid: 'a2', timestamp: iso(1200), message: { content: [{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/p/a', old_string: 'a', new_string: 'bc' } }] } },
+    { type: 'user', uuid: 'u2', timestamp: iso(1300), message: { content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'ok' }] } },
+  ]))
+  assert.equal(events.find(event => event.id === 'w1').contentBytes, 5)
+  assert.equal(events.find(event => event.id === 'w1').status, 'done')
+  assert.equal(events.find(event => event.id === 'e1').contentBytes, 3)
+})
+
+test('claude live stream reports growing file content size while tool input arrives', () => {
+  const seen = []
+  const sink = { emit: event => seen.push(event), setSession: () => {}, finish: () => {} }
+  const live = new ClaudeLive(sink, { turnKey: 'k' })
+  live.start('write')
+  const input = { file_path: '/p/a.ts', content: 'line 1\n"q" \u0001你😀\n' }
+  const raw = JSON.stringify(input)
+  live.onFrame({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg1' } } })
+  live.onFrame({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_w', name: 'Write', input: {} } } })
+  for (let at = 0; at < raw.length; at += 3) {
+    live.onFrame({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: raw.slice(at, at + 3) } } })
+  }
+  const partialEvents = seen.filter(event => event.type === 'tool' && event.id === 'toolu_w')
+  assert.equal(partialEvents[0].contentBytes, undefined)
+  const sized = partialEvents.filter(event => typeof event.contentBytes === 'number')
+  assert.ok(sized.length > 1)
+  assert.ok(sized[0].contentBytes < input.content.length)
+  assert.equal(sized.at(-1).contentBytes, input.content.length)
+  assert.equal(sized.at(-1).input.file_path, '/p/a.ts')
+  live.onFrame({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } })
+  const final = seen.at(-1)
+  assert.deepEqual(final.input, input)
+  assert.equal(final.contentBytes, input.content.length)
+  assert.equal('inputText' in final && final.inputText !== undefined, false)
+
+  const bash = []
+  const bashLive = new ClaudeLive({ emit: event => bash.push(event), setSession: () => {}, finish: () => {} }, { turnKey: 'b' })
+  bashLive.start('run')
+  bashLive.onFrame({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg2' } } })
+  bashLive.onFrame({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_b', name: 'Bash', input: {} } } })
+  bashLive.onFrame({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"echo hi"}' } } })
+  bashLive.onFrame({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } })
+  assert.ok(bash.filter(event => event.type === 'tool').every(event => event.contentBytes === undefined))
+})
+
 test('claude live stream keeps one id per block and merges results', () => {
   const emitted = new Map()
   const sink = { emit: e => emitted.set(e.id, { ...emitted.get(e.id), ...e }), setSession: () => {}, finish: () => {} }
@@ -305,6 +360,10 @@ test('codex items map to the normalized model', () => {
   assert.equal(running.status, 'running')
   const edit = codexItemToEvent({ type: 'fileChange', id: 'f', changes: [{ path: '/p/a', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-a\n+b\n' }], status: 'completed' }, 1, true)
   assert.equal(edit.name, 'Edit')
+  assert.equal(edit.contentBytes, 2)
+  const added = codexItemToEvent({ type: 'fileChange', id: 'g', changes: [{ path: '/p/b', kind: { type: 'add' }, diff: '+hello\n+world' }], status: 'inProgress' }, 1, false)
+  assert.equal(added.status, 'running')
+  assert.equal(added.contentBytes, 10)
   assert.deepEqual(edit.structured.changes[0], { path: '/p/a', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-a\n+b\n' })
   assert.equal(edit.output, 'update /p/a')
   const mcp = codexItemToEvent({ type: 'mcpToolCall', id: 'm', server: 's', tool: 't', status: 'failed', arguments: { a: 1 }, result: null, error: { message: 'bad' } }, 1, true)

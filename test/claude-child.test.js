@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClaudeProvider } from '../src/providers/claude.js'
 import { TurnManager } from '../src/turns.js'
@@ -305,6 +305,34 @@ test('auto-compaction shows a running row live, then lands the checkpoint withou
     assert.equal(landed.manual, undefined)
     const disk = await s.provider.readTranscript(done.sessionId)
     assert.ok(disk.events.some(e => e.type === 'turn' && e.reason === 'compact'))
+  } finally {
+    await s.cleanup()
+  }
+})
+
+test('streamed Write reports its growing content size live and keeps it on disk', async () => {
+  const s = setup()
+  try {
+    const turn = await s.turns.start(s.provider, { cwd: s.cwd, text: 'WRITE' })
+    const until = Date.now() + 3000
+    let mid
+    while (Date.now() < until) {
+      mid = s.turns.poll(turn.turnId, 0)
+      const tool = mid.events.find(e => e.type === 'tool' && e.id === 'toolu_write')
+      if (tool?.contentBytes === 2048) break
+      await sleep(10)
+    }
+    const running = mid.events.find(e => e.type === 'tool' && e.id === 'toolu_write')
+    assert.equal(running.status, 'running')
+    assert.equal(running.contentBytes, 2048)
+    assert.ok(running.input.file_path.endsWith(`${sep}written.txt`))
+    const done = await waitStatus(s.turns, turn.turnId, ['done'])
+    const tool = done.events.find(e => e.type === 'tool' && e.id === 'toolu_write')
+    assert.equal(tool.status, 'done')
+    assert.equal(tool.contentBytes, 4096)
+    assert.equal(tool.input.content.length, 4096)
+    const disk = await s.provider.readTranscript(done.sessionId)
+    assert.equal(disk.events.find(e => e.id === 'toolu_write').contentBytes, 4096)
   } finally {
     await s.cleanup()
   }
