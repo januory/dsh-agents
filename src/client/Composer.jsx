@@ -45,7 +45,6 @@ const TUI_NOTES = {
   approve: 'command.tui.approve',
   memories: 'command.tui.memories',
   import: 'command.tui.import',
-  hooks: 'command.tui.hooks',
   'setup-default-sandbox': 'command.tui.sandbox',
   warnings: 'command.tui.warnings',
   daemon: 'command.tui.daemon',
@@ -139,7 +138,7 @@ function MenuAnchorProxy({ chip, container, active, anchor }) {
  * left and the model chip plus the round send button right. Both chips carry
  * the CLI's own options; empty means the CLI's own default.
  */
-export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, workspaceNames, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, onRefreshModels, goal, renderFactorySlot, useDirectoryFlow, addWorkspace, onCwdChange }) {
+export function Composer({ t, name, provider, session, isNew, hero, busy, sending, disabledReason, launch, tasks, usage, models, workspaces, workspaceNames, initialCwd, newNonce, draftKey, onSend, onStop, onLaunch, onCompact, onGoal, onGoalChanged, onRename, onNew, onReview, onOpenReview, onCommand, onResume, onCopyLast, onStopTask, onQuit, onRefreshModels, goal, renderFactorySlot, useDirectoryFlow, addWorkspace, onCwdChange }) {
   const [text, setText] = useState(() => readDraft(draftKey))
   const [cwd, setCwd] = useState(initialCwd ?? '')
   const [modeOpen, setModeOpen] = useState(false)
@@ -407,6 +406,11 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
       if (answer?.ok !== true) return
       const servers = answer.servers ?? []
       notify(servers.length === 0 ? t('command.mcpEmpty') : t('command.mcp', { list: servers.map(server => `${server.name} ${server.status}`).join(' · ') }), false)
+      return
+    }
+    if (claim.op === 'hooks') {
+      onOpenReview?.()
+      notify(t('command.hooksOpened'), false)
       return
     }
     if (claim.op === 'config') {

@@ -108,6 +108,7 @@ test('rpcCommand runs the commands the Codex transport cannot parse', () => {
   assert.deepEqual(rpcCommand('/title new name'), { op: 'rename', title: 'new name' })
   assert.deepEqual(rpcCommand('/cd /tmp'), { op: 'cd', arg: '/tmp' })
   assert.deepEqual(rpcCommand('/mcp'), { op: 'mcp' })
+  assert.deepEqual(rpcCommand('/hooks'), { op: 'hooks' })
   assert.deepEqual(rpcCommand('/rollout'), { op: 'rollout' })
   assert.deepEqual(rpcCommand('/plan'), { op: 'tui', name: 'plan' })
   assert.deepEqual(rpcCommand('/theme'), { op: 'tui', name: 'theme' })

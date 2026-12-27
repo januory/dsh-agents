@@ -119,7 +119,7 @@ export function goalWire(text) {
 // with what the dsh counterpart is, instead of sending them to the model.
 const TUI_ONLY = new Set([
   'presets', 'daybreak', 'ide', 'keymap', 'vim', 'setup-default-sandbox', 'experimental', 'approve',
-  'memories', 'import', 'hooks', 'worktree', 'app', 'init', 'recap', 'plan', 'voice', 'raw', 'tui',
+  'memories', 'import', 'worktree', 'app', 'init', 'recap', 'plan', 'voice', 'raw', 'tui',
   'warnings', 'daemon', 'rc', 'remote', 'statusline', 'theme', 'pets', 'pet', 'feedback', 'test-approval',
   'debug-m-drop', 'debug-m-update',
 ])
@@ -153,6 +153,7 @@ export function rpcCommand(text) {
   if (name === 'config' || name === 'debug-config') return { op: 'config' }
   if (name === 'usage') return { op: 'usage' }
   if (name === 'mcp') return { op: 'mcp' }
+  if (name === 'hooks') return { op: 'hooks' }
   if (name === 'export') return { op: 'export' }
   if (name === 'diff') return { op: 'diff' }
   if (name === 'copy') return { op: 'copy' }

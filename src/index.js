@@ -321,6 +321,26 @@ export function apply(ctx, config) {
         return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
       }
     },
+    async auditSession(providerId, sessionId, cwd, op, payload) {
+      try {
+        const provider = registry.get(providerId)
+        const need = (name, action) => {
+          if (typeof provider[name] !== 'function') {
+            const error = new Error(`agent-cli: ${providerId} cannot ${action}`)
+            error.code = 'unsupported'
+            throw error
+          }
+          return provider[name].bind(provider)
+        }
+        if (op === 'status') return { ok: true, ...(await need('auditStatus', 'review MCP and hooks')(sessionId, cwd)) }
+        if (op === 'trust') return { ok: true, result: await need('auditTrust', 'trust this workspace')(sessionId, cwd) }
+        if (op === 'mcp') return { ok: true, result: await need('auditMcp', 'review MCP servers')(sessionId, cwd, payload?.name, payload?.approved === true) }
+        if (op === 'hook') return { ok: true, result: await need('auditHook', 'review hooks')(sessionId, cwd, payload?.key, payload?.trusted === true) }
+        return { ok: false, error: `agent-cli: unknown audit op "${op}"` }
+      } catch (error) {
+        return { ...failure(error), ...(typeof error?.code === 'string' ? { code: error.code } : {}) }
+      }
+    },
     async reviewSession(providerId, sessionId, cwd, target) {
       try {
         const provider = registry.get(providerId)

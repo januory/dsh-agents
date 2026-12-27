@@ -100,6 +100,10 @@
  * @property {(sessionId: string, cwd: string, name: string, enabled: boolean) => Promise<unknown>} [mcpToggle]
  * @property {(sessionId: string, cwd: string, name: string, cfg: object, scope: string) => Promise<unknown>} [mcpAdd]
  * @property {(sessionId: string, cwd: string, name: string, scope: string) => Promise<unknown>} [mcpRemove]
+ * @property {(sessionId: string, cwd: string) => Promise<AuditStatus>} [auditStatus]
+ * @property {(sessionId: string, cwd: string) => Promise<{ trusted: boolean }>} [auditTrust]
+ * @property {(sessionId: string, cwd: string, name: string, approved: boolean) => Promise<{ name: string, approved: boolean }>} [auditMcp]
+ * @property {(sessionId: string, cwd: string, key: string, trusted: boolean) => Promise<{ key: string, trusted: boolean }>} [auditHook]
  */
 
 /**
@@ -126,6 +130,18 @@
  * @property {string} [source]
  * @property {string} [error]
  * @property {{ name: string, readOnly: boolean }[]} tools
+ * @property {boolean} [project]
+ * @property {'approved'|'pending'|'rejected'} [approval]
+ * @property {'user'|'project'} [blockedBy]
+ *
+ * @typedef {object} AuditStatus
+ * @property {boolean} trusted
+ * @property {McpServer[]} mcpServers
+ * @property {object[]} hooks
+ * @property {object|null} hookPolicy
+ * @property {string[]} warnings
+ * @property {string} [mcpError]
+ * @property {string} [hookError]
  */
 
 const REQUIRED_METHODS = ['detect', 'listSessions', 'readTranscript', 'startTurn']

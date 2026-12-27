@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -985,12 +985,10 @@ export function createClaudeProvider(config) {
 
   // MCP config is cwd/user/project scoped, not session specific: a query child
   // needs only the cwd, so it never resumes and never clashes with a live turn.
-  async function withMcpChild(sessionId, cwd, fn) {
-    const live = entryFor(sessionId)
-    if (live !== undefined) return fn(live)
+  async function withFreshChild(cwd, initRequest, fn) {
     const command = resolveCommand(commandName)
     if (command === undefined) throw new Error(`claude: "${commandName}" was not found on PATH`)
-    const entry = { child: undefined, stops: new Map(), dead: false }
+    const entry = { child: undefined, stops: new Map(), dead: false, trusted: false }
     entry.child = spawnLines({
       command,
       args: ['-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose'],
@@ -1008,12 +1006,18 @@ export function createClaudeProvider(config) {
     })
     if (entry.child.pid !== undefined) ownPids.add(entry.child.pid)
     try {
-      await mcpRequest(entry, { subtype: 'initialize', hooks: {} })
-      return await fn(entry)
+      const init = await mcpRequest(entry, initRequest)
+      return await fn(entry, init)
     } finally {
       entry.child.endInput()
       entry.child.kill()
     }
+  }
+
+  async function withMcpChild(sessionId, cwd, fn) {
+    const live = entryFor(sessionId)
+    if (live !== undefined) return fn(live)
+    return withFreshChild(cwd, initializeRequest(cwd), fn)
   }
 
   function spawnRenameCommand(command, sessionId, cwd, title) {
@@ -1050,7 +1054,7 @@ export function createClaudeProvider(config) {
       if (child.pid !== undefined) ownPids.add(child.pid)
       timer = setTimeout(() => { finish(new Error('claude: command timed out')) }, 30_000)
       timer.unref?.()
-      child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-command-${randomUUID()}`, request: { subtype: 'initialize', hooks: {} } })}\n`)
+      child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-command-${randomUUID()}`, request: initializeRequest(cwd) })}\n`)
       child.write(`${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'rename_session', title } })}\n`)
     })
   }
@@ -1060,14 +1064,36 @@ export function createClaudeProvider(config) {
     return join(homedir(), '.claude.json')
   }
 
-  function readMcpScope(cwd, scope) {
-    if (scope === 'project') {
-      try { return JSON.parse(readFileSync(join(cwd, '.mcp.json'), 'utf8')).mcpServers ?? {} } catch { return {} }
-    }
+  function readJsonObject(path) {
     try {
-      const config = JSON.parse(readFileSync(mcpConfigPath(), 'utf8'))
-      return scope === 'local' ? (config.projects?.[cwd]?.mcpServers ?? {}) : (config.mcpServers ?? {})
-    } catch { return {} }
+      const value = JSON.parse(readFileSync(path, 'utf8'))
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+    } catch {
+      return {}
+    }
+  }
+
+  function realCwd(cwd) {
+    try { return realpathSync(cwd) } catch { return cwd }
+  }
+
+  function workspaceTrusted(cwd) {
+    if (typeof cwd !== 'string' || cwd === '') return false
+    const projects = readJsonObject(mcpConfigPath()).projects
+    if (projects === null || typeof projects !== 'object') return false
+    return [cwd, realCwd(cwd)].some(key => projects[key]?.hasTrustDialogAccepted === true)
+  }
+
+  function initializeRequest(cwd, extra = {}) {
+    const request = { subtype: 'initialize', hooks: {}, ...extra }
+    if (workspaceTrusted(cwd)) request.workspaceTrust = { accepted: true, directory: realCwd(cwd) }
+    return request
+  }
+
+  function readMcpScope(cwd, scope) {
+    if (scope === 'project') return readJsonObject(join(cwd, '.mcp.json')).mcpServers ?? {}
+    const config = readJsonObject(mcpConfigPath())
+    return scope === 'local' ? (config.projects?.[cwd]?.mcpServers ?? {}) : (config.mcpServers ?? {})
   }
 
   function normalizeMcpServers(rows) {
@@ -1078,6 +1104,93 @@ export function createClaudeProvider(config) {
       error: row.error,
       tools: (Array.isArray(row.tools) ? row.tools : []).map(tool => ({ name: tool.name, readOnly: tool.annotations?.readOnly === true })),
     }))
+  }
+
+  function claudeSettingsFiles(cwd) {
+    return [
+      ['project', join(cwd, '.claude', 'settings.json')],
+      ['local', join(cwd, '.claude', 'settings.local.json')],
+      ['user', join(home, 'settings.json')],
+    ]
+  }
+
+  function disabledMcpSources(cwd, name) {
+    return claudeSettingsFiles(cwd)
+      .filter(([, path]) => {
+        const list = readJsonObject(path).disabledMcpjsonServers
+        return Array.isArray(list) && list.includes(name)
+      })
+      .map(([source]) => source)
+  }
+
+  function reviewMcpServer(row, cwd, trusted, projectNames) {
+    const isProject = row.source === 'project' || (row.source === undefined && projectNames.has(row.name))
+    const base = {
+      name: row.name,
+      status: row.status ?? 'pending',
+      source: row.source ?? (isProject ? 'project' : undefined),
+      ...(row.error === undefined ? {} : { error: row.error }),
+      tools: Array.isArray(row.tools) ? row.tools : [],
+    }
+    if (!isProject) return base
+    const disabled = disabledMcpSources(cwd, row.name)
+    const blockedBy = disabled.find(source => source !== 'local')
+    if (blockedBy !== undefined || disabled.includes('local')) {
+      return { ...base, project: true, status: 'disabled', approval: 'rejected', ...(blockedBy === undefined ? {} : { blockedBy }) }
+    }
+    if (!trusted) return { ...base, project: true, status: 'pending', approval: 'pending' }
+    return { ...base, project: true, approval: 'approved' }
+  }
+
+  function normalizeClaudeHooks(response) {
+    const hooks = (Array.isArray(response?.hooks) ? response.hooks : []).map(row => ({
+      event: row.event ?? '',
+      matcher: row.matcher ?? '',
+      source: row.source ?? 'unknown',
+      sourceLabel: row.sourceLabel ?? '',
+      type: row.type ?? 'command',
+      displayText: row.displayText ?? row.commandText ?? row.contentLabel ?? '',
+      commandText: row.commandText ?? '',
+      contentLabel: row.contentLabel ?? '',
+    }))
+    const policy = response?.policy ?? {}
+    return {
+      hooks,
+      hookPolicy: {
+        disabledByPolicy: policy.disabledByPolicy === true,
+        managedOnly: policy.managedOnly === true,
+        pluginOnly: policy.pluginOnly === true,
+        allDisabled: policy.allDisabled === true,
+      },
+    }
+  }
+
+  function dropIdleEntry(sessionId) {
+    const entry = entryFor(sessionId)
+    if (entry === undefined || entry.current !== undefined) return
+    for (const task of entry.tasks.values()) if (task.status === 'running') return
+    entry.child.endInput()
+    entry.child.kill()
+    dropEntry(entry)
+  }
+
+  function hasRunningTasks(entry) {
+    for (const task of entry.tasks.values()) if (task.status === 'running') return true
+    return false
+  }
+
+  function writeLocalSettings(cwd, mutate) {
+    const path = join(cwd, '.claude', 'settings.local.json')
+    let config = {}
+    if (existsSync(path)) {
+      let parsed
+      try { parsed = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { throw new Error(`claude: cannot parse ${path}: ${messageOf(error)}`) }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`claude: ${path} must contain a JSON object`)
+      config = parsed
+    }
+    mutate(config)
+    mkdirSync(join(cwd, '.claude'), { recursive: true })
+    writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
   }
 
   return {
@@ -1255,6 +1368,63 @@ export function createClaudeProvider(config) {
       return withMcpChild(id, cwd, entry => mcpRequest(entry, { subtype: 'mcp_set_servers', servers, hint: scope }))
     },
 
+    async auditStatus(id, cwd) {
+      const trusted = workspaceTrusted(cwd)
+      const projectNames = new Set(Object.keys(readJsonObject(join(cwd, '.mcp.json')).mcpServers ?? {}))
+      const settle = promise => promise.then(value => ({ value }), error => ({ error: messageOf(error) }))
+      const { mcpResult, hooksResult } = await withFreshChild(cwd, initializeRequest(cwd), async entry => {
+        const [mcp, hooks] = await Promise.all([
+          settle(mcpRequest(entry, { subtype: 'mcp_status' })),
+          settle(mcpRequest(entry, { subtype: 'get_hooks_listing' })),
+        ])
+        return { mcpResult: mcp, hooksResult: hooks }
+      })
+      const rows = normalizeMcpServers(mcpResult.value?.mcpServers)
+      const seen = new Set(rows.map(row => row.name))
+      const servers = rows.map(row => reviewMcpServer(row, cwd, trusted, projectNames))
+      for (const name of projectNames) {
+        if (seen.has(name)) continue
+        servers.push(reviewMcpServer({ name, source: 'project', tools: [] }, cwd, trusted, projectNames))
+      }
+      const hookData = hooksResult.error === undefined ? normalizeClaudeHooks(hooksResult.value) : { hooks: [], hookPolicy: null }
+      return {
+        trusted,
+        mcpServers: servers,
+        hooks: hookData.hooks,
+        hookPolicy: hookData.hookPolicy,
+        warnings: [],
+        ...(mcpResult.error === undefined ? {} : { mcpError: mcpResult.error }),
+        ...(hooksResult.error === undefined ? {} : { hookError: hooksResult.error }),
+      }
+    },
+
+    async auditTrust(id, cwd) {
+      const { init } = await withFreshChild(cwd, { subtype: 'initialize', hooks: {}, workspaceTrust: { accepted: true, directory: realCwd(cwd) } }, (entry, response) => ({ init: response }))
+      if (init?.workspace_trust_recorded !== true) throw new Error('claude: workspace trust was not recorded')
+      dropIdleEntry(id)
+      return { trusted: true }
+    },
+
+    async auditMcp(id, cwd, name, approved) {
+      if (typeof name !== 'string' || name === '') throw new Error('claude: a server name is required')
+      writeLocalSettings(cwd, config => {
+        const enabled = new Set(Array.isArray(config.enabledMcpjsonServers) ? config.enabledMcpjsonServers : [])
+        const disabled = new Set(Array.isArray(config.disabledMcpjsonServers) ? config.disabledMcpjsonServers : [])
+        if (approved === true) {
+          disabled.delete(name)
+          enabled.add(name)
+        } else {
+          enabled.delete(name)
+          disabled.add(name)
+        }
+        if (enabled.size === 0) delete config.enabledMcpjsonServers
+        else config.enabledMcpjsonServers = [...enabled]
+        if (disabled.size === 0) delete config.disabledMcpjsonServers
+        else config.disabledMcpjsonServers = [...disabled]
+      })
+      return { name, approved: approved === true }
+    },
+
     async renameSession(id, title) {
       const name = title.trim()
       if (name === '') throw new Error('claude: a session name is required')
@@ -1296,8 +1466,9 @@ export function createClaudeProvider(config) {
         findPath(request.sessionId)
       }
       const key = optionKey(request.options)
+      const trusted = workspaceTrusted(request.cwd)
       let entry = entryFor(request.sessionId)
-      if (entry !== undefined && entry.key !== key) {
+      if (entry !== undefined && (entry.key !== key || (entry.trusted !== trusted && entry.current === undefined && !hasRunningTasks(entry)))) {
         entry.child.endInput()
         entry.child.kill()
         dropEntry(entry)
@@ -1327,11 +1498,12 @@ export function createClaudeProvider(config) {
         if (request.options?.model) args.push('--model', request.options.model)
         if (request.options?.effort) args.push('--effort', request.options.effort)
         entry = spawnEntry(request, command, args, key)
+        entry.trusted = trusted
         if (request.sessionId === undefined) pendingEntry = entry
         else children.set(request.sessionId, entry)
         entry.current = turn
         // Declaring the affordance makes interrupt spare background tasks; each task gets its own stop_task control.
-        entry.child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-init-${turnKey}`, request: { subtype: 'initialize', hooks: {}, capabilities: { perTaskStopAffordance: true } } })}\n`)
+        entry.child.write(`${JSON.stringify({ type: 'control_request', request_id: `dsh-init-${turnKey}`, request: initializeRequest(request.cwd, { capabilities: { perTaskStopAffordance: true } }) })}\n`)
       } else {
         clearTimeout(entry.idleTimer)
         entry.current = turn

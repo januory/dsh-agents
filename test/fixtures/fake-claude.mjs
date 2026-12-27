@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -11,6 +11,7 @@ if (process.argv.includes('--version')) {
 
 const home = process.env.CLAUDE_CONFIG_DIR
 const cwd = process.cwd()
+const realCwd = (() => { try { return realpathSync(cwd) } catch { return cwd } })()
 const resume = process.argv.find(a => a.startsWith('--resume='))?.slice('--resume='.length)
 const modelAt = process.argv.indexOf('--model')
 const model = modelAt === -1 ? 'fake-model' : process.argv[modelAt + 1]
@@ -80,23 +81,84 @@ const mcpConfigFile = join(home, '.claude.json')
 const mcpLog = process.env.FAKE_MCP_LOG
 const mcpSeed = { alpha: { type: 'stdio', command: 'echo', args: ['hi'] }, beta: { type: 'http', url: 'https://beta.example' } }
 const mcpTools = { alpha: [{ name: 'read_file', annotations: { readOnly: true } }, { name: 'write_file', annotations: { readOnly: false } }], beta: [] }
-let mcpServers = (() => { try { return JSON.parse(readFileSync(mcpConfigFile, 'utf8')).mcpServers ?? mcpSeed } catch { return mcpSeed } })()
+const readHomeConfig = () => { try { const v = JSON.parse(readFileSync(mcpConfigFile, 'utf8')); return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} } }
+const writeHomeConfig = config => writeFileSync(mcpConfigFile, JSON.stringify(config))
+let mcpServers = (() => { try { return readHomeConfig().mcpServers ?? mcpSeed } catch { return mcpSeed } })()
 const mcpDisabled = new Set()
 const mcpReconnected = new Set()
+let sessionTrusted = false
+let hookPolicy = { disabledByPolicy: false, managedOnly: false, pluginOnly: false, allDisabled: false, policyHookCount: 0 }
 const mcpStatusOf = name => mcpDisabled.has(name) ? 'disabled' : mcpReconnected.has(name) ? 'connected' : name === 'beta' ? 'failed' : 'connected'
 function persistMcp() {
-  let config = {}
-  try { config = JSON.parse(readFileSync(mcpConfigFile, 'utf8')) } catch {}
+  const config = readHomeConfig()
   config.mcpServers = mcpServers
-  writeFileSync(mcpConfigFile, JSON.stringify(config))
+  writeHomeConfig(config)
 }
-const mcpRows = () => Object.keys(mcpServers).map(name => ({
-  name,
-  status: mcpStatusOf(name),
-  source: 'user',
-  ...(mcpStatusOf(name) === 'failed' ? { error: 'connection refused' } : {}),
-  tools: mcpTools[name] ?? [],
-}))
+const readSettings = path => { try { const v = JSON.parse(readFileSync(path, 'utf8')); return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} } }
+const settingsPaths = () => [
+  ['project', join(cwd, '.claude', 'settings.json'), 'Project settings (.claude/settings.json)'],
+  ['local', join(cwd, '.claude', 'settings.local.json'), 'Local settings (.claude/settings.local.json)'],
+  ['user', join(home, 'settings.json'), 'User settings (~/.claude/settings.json)'],
+]
+const projectMcpServers = () => readSettings(join(cwd, '.mcp.json')).mcpServers ?? {}
+const disabledProjectMcp = name => settingsPaths().some(([, path]) => {
+  const list = readSettings(path).disabledMcpjsonServers
+  return Array.isArray(list) && list.includes(name)
+})
+function mcpRows() {
+  const rows = Object.keys(mcpServers).filter(name => !disabledProjectMcp(name)).map(name => ({
+    name,
+    status: mcpStatusOf(name),
+    source: 'user',
+    ...(mcpStatusOf(name) === 'failed' ? { error: 'connection refused' } : {}),
+    tools: mcpTools[name] ?? [],
+  }))
+  for (const name of Object.keys(projectMcpServers())) {
+    if (name in mcpServers || disabledProjectMcp(name)) continue
+    rows.push({
+      name,
+      status: sessionTrusted ? 'failed' : 'pending',
+      source: 'project',
+      ...(sessionTrusted ? { error: 'Connection closed' } : {}),
+      tools: [],
+    })
+  }
+  return rows
+}
+function hooksListing() {
+  const hooks = []
+  const counts = new Map()
+  for (const [source, path, sourceLabel] of settingsPaths()) {
+    const settings = readSettings(path)
+    for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
+      if (!Array.isArray(groups)) continue
+      for (const group of groups) {
+        for (const handler of Array.isArray(group?.hooks) ? group.hooks : []) {
+          const command = handler?.command ?? ''
+          counts.set(event, (counts.get(event) ?? 0) + 1)
+          hooks.push({
+            event,
+            matcher: group?.matcher ?? '',
+            source,
+            sourceLabel,
+            type: handler?.type ?? 'command',
+            displayText: command,
+            commandText: command,
+            contentLabel: 'Command',
+            editable: { matcher: group?.matcher, config: handler },
+          })
+        }
+      }
+    }
+  }
+  return {
+    events: [...counts].map(([name, hookCount]) => ({ name, summary: name, supportsMatcher: true, hookCount })),
+    hooks,
+    eventCatalog: [],
+    policy: hookPolicy,
+    hasBuiltInGuard: false,
+  }
+}
 persistMcp()
 
 function settleTask(taskId, status) {
@@ -155,7 +217,16 @@ rl.on('line', line => {
   if (frame.type === 'control_request') {
     const req = frame.request ?? {}
     if (req.subtype === 'initialize') {
-      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'default', resolvedModel: 'fake-model', displayName: 'Default' }, { value: 'fake-model', resolvedModel: 'fake-model', displayName: 'Fake' }], current_permission_mode: 'default' } } })
+      let recorded = false
+      if (req.workspaceTrust?.accepted === true) {
+        sessionTrusted = true
+        const dir = req.workspaceTrust.directory ?? cwd
+        const config = readHomeConfig()
+        config.projects = { ...(config.projects ?? {}), [dir]: { ...(config.projects?.[dir] ?? {}), hasTrustDialogAccepted: true } }
+        writeHomeConfig(config)
+        recorded = true
+      }
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'default', resolvedModel: 'fake-model', displayName: 'Default' }, { value: 'fake-model', resolvedModel: 'fake-model', displayName: 'Fake' }], current_permission_mode: 'default', ...(recorded ? { workspace_trust_recorded: true } : {}) } } })
       out({ type: 'system', subtype: 'init', session_id: sessionId, model, cwd, claude_code_version: '0.0.0-fake', permissionMode: 'default' })
     } else if (req.subtype === 'interrupt') {
       hanging = false
@@ -170,6 +241,8 @@ rl.on('line', line => {
       out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: {} } })
     } else if (req.subtype === 'mcp_status') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { mcpServers: mcpRows() } } })
+    } else if (req.subtype === 'get_hooks_listing') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: hooksListing() } })
     } else if (req.subtype === 'mcp_reconnect') {
       mcpReconnected.add(req.serverName)
       mcpDisabled.delete(req.serverName)

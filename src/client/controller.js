@@ -747,6 +747,11 @@ export class AgentCliController {
     return this.call('mcpSession', provider, sessionId, cwd, op, payload)
   }
 
+  async audit(provider, sessionId, cwd, op, payload) {
+    if (sessionId === undefined) return { ok: false, error: 'no-session' }
+    return this.call('auditSession', provider, sessionId, cwd, op, payload)
+  }
+
   async compactionSummary(provider, sessionId, boundaryId) {
     if (sessionId === undefined) return { ok: false, error: 'no-session' }
     return this.call('compactionSummary', provider, sessionId, boundaryId)

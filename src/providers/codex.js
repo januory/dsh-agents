@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -835,6 +835,158 @@ export function createCodexProvider(config) {
     }
   }
 
+  async function mcpServersFor(rpc, sessionId) {
+    await ensureLoaded(rpc, sessionId)
+    const rows = []
+    let cursor
+    do {
+      const page = await rpc.request('mcpServerStatus/list', { threadId: sessionId, detail: 'full', ...(cursor !== undefined ? { cursor } : {}) })
+      rows.push(...(Array.isArray(page?.data) ? page.data : []))
+      cursor = page?.nextCursor ?? undefined
+    } while (cursor !== undefined)
+    return rows.map(normalizeCodexMcpServer)
+  }
+
+  function safeRealpath(path) {
+    try { return realpathSync(path) } catch { return path }
+  }
+
+  function projectTrustedIn(projects, cwd) {
+    if (projects === null || typeof projects !== 'object' || Array.isArray(projects)) return false
+    const targets = new Set([cwd, safeRealpath(cwd)].filter(Boolean))
+    for (const [key, value] of Object.entries(projects)) {
+      if (value?.trust_level !== 'trusted') continue
+      if (targets.has(key) || targets.has(safeRealpath(key))) return true
+    }
+    return false
+  }
+
+  function projectLayerOf(config) {
+    const layers = Array.isArray(config?.layers) ? config.layers : []
+    return layers.find(layer => layer?.name?.type === 'project')
+  }
+
+  function projectMcpConfigOf(config) {
+    const servers = projectLayerOf(config)?.config?.mcp_servers
+    return servers !== null && typeof servers === 'object' && !Array.isArray(servers) ? servers : {}
+  }
+
+  function reviewCodexMcpServers(rows, projectServers, trusted) {
+    const out = []
+    const seen = new Set()
+    for (const row of rows) {
+      const cfg = projectServers[row.name]
+      const isProject = cfg !== undefined
+      seen.add(row.name)
+      if (!isProject) { out.push(row); continue }
+      const enabled = cfg?.enabled !== false
+      const approval = !trusted ? 'pending' : enabled ? 'approved' : 'rejected'
+      out.push({
+        ...row,
+        source: 'project',
+        project: true,
+        approval,
+        ...(trusted && !enabled ? { status: 'disabled', blockedBy: 'project' } : {}),
+      })
+    }
+    for (const [name, cfg] of Object.entries(projectServers)) {
+      if (seen.has(name)) continue
+      const enabled = cfg?.enabled !== false
+      out.push({
+        name,
+        status: !trusted ? 'pending' : enabled ? 'pending' : 'disabled',
+        source: 'project',
+        project: true,
+        tools: [],
+        approval: !trusted ? 'pending' : enabled ? 'approved' : 'rejected',
+        ...(trusted && !enabled ? { blockedBy: 'project' } : {}),
+      })
+    }
+    return out
+  }
+
+  function codexEventName(label) {
+    return typeof label === 'string' && label !== '' ? `${label[0].toLowerCase()}${label.slice(1)}` : 'unknown'
+  }
+
+  function previewProjectHooks(cwd) {
+    const path = join(cwd, '.codex', 'hooks.json')
+    if (!existsSync(path)) return { hooks: [], warnings: [] }
+    try {
+      const data = JSON.parse(readFileSync(path, 'utf8'))
+      const groups = data?.hooks
+      if (groups === null || typeof groups !== 'object' || Array.isArray(groups)) return { hooks: [], warnings: [] }
+      const hooks = []
+      for (const [eventLabel, entries] of Object.entries(groups)) {
+        if (!Array.isArray(entries)) continue
+        for (const entry of entries) {
+          for (const handler of Array.isArray(entry?.hooks) ? entry.hooks : []) {
+            const type = handler?.type ?? 'command'
+            const command = type === 'command' ? (handler?.command ?? '') : ''
+            const server = type === 'mcpTool' ? handler?.server : undefined
+            const tool = type === 'mcpTool' ? handler?.tool : undefined
+            const displayText = type === 'command' ? command : type === 'mcpTool' ? [server, tool].filter(Boolean).join('.') : (handler?.prompt ?? '')
+            hooks.push({
+              event: codexEventName(eventLabel),
+              matcher: entry?.matcher ?? '',
+              source: 'project',
+              type,
+              displayText,
+              ...(command === '' ? {} : { command }),
+              ...(server === undefined ? {} : { server }),
+              ...(tool === undefined ? {} : { tool }),
+              enabled: handler?.enabled !== false,
+              trustStatus: 'pending',
+              sourcePath: path,
+              projectPreview: true,
+            })
+          }
+        }
+      }
+      return { hooks, warnings: [] }
+    } catch (error) {
+      return { hooks: [], warnings: [`${path}: ${messageOf(error)}`] }
+    }
+  }
+
+  function normalizeCodexHook(hook) {
+    const detail = hook.handlerType === 'command'
+      ? (hook.command ?? '')
+      : hook.handlerType === 'mcpTool'
+        ? [hook.server, hook.tool].filter(Boolean).join('.')
+        : ''
+    return {
+      key: hook.key,
+      event: hook.eventName ?? '',
+      matcher: hook.matcher ?? '',
+      source: hook.source ?? 'unknown',
+      type: hook.handlerType ?? 'command',
+      displayText: detail,
+      ...(hook.command === undefined ? {} : { command: hook.command }),
+      ...(hook.server === undefined ? {} : { server: hook.server }),
+      ...(hook.tool === undefined ? {} : { tool: hook.tool }),
+      enabled: hook.enabled !== false,
+      trustStatus: hook.trustStatus ?? 'untrusted',
+      currentHash: hook.currentHash,
+      sourcePath: hook.sourcePath,
+      isManaged: hook.isManaged === true,
+    }
+  }
+
+  function hooksFromResponse(response, warnings) {
+    const hooks = []
+    for (const entry of response?.data ?? []) {
+      for (const warning of entry?.warnings ?? []) if (typeof warning === 'string' && warning !== '') warnings.push(warning)
+      for (const error of entry?.errors ?? []) {
+        if (error === null || typeof error !== 'object') continue
+        const message = String(error.message ?? '')
+        warnings.push(error.path ? `${error.path}: ${message}` : message)
+      }
+      hooks.push(...(Array.isArray(entry?.hooks) ? entry.hooks : []).map(normalizeCodexHook))
+    }
+    return hooks.sort((a, b) => (a.sourcePath ?? '').localeCompare(b.sourcePath ?? '') || a.key.localeCompare(b.key))
+  }
+
   function unsupportedMcp() {
     const error = new Error('codex: MCP management is read-only')
     error.code = 'unsupported'
@@ -1432,21 +1584,85 @@ export function createCodexProvider(config) {
 
     async mcpStatus(sessionId) {
       const rpc = await ensure()
-      await ensureLoaded(rpc, sessionId)
-      const rows = []
-      let cursor
-      do {
-        const page = await rpc.request('mcpServerStatus/list', { threadId: sessionId, detail: 'full', ...(cursor !== undefined ? { cursor } : {}) })
-        rows.push(...(Array.isArray(page?.data) ? page.data : []))
-        cursor = page?.nextCursor ?? undefined
-      } while (cursor !== undefined)
-      return { servers: rows.map(normalizeCodexMcpServer) }
+      return { servers: await mcpServersFor(rpc, sessionId) }
     },
 
     mcpReconnect() { throw unsupportedMcp() },
     mcpToggle() { throw unsupportedMcp() },
     mcpAdd() { throw unsupportedMcp() },
     mcpRemove() { throw unsupportedMcp() },
+
+    async auditStatus(sessionId, cwd) {
+      const rpc = await ensure()
+      const settle = promise => promise.then(value => ({ value }), error => ({ error: messageOf(error) }))
+      const [configResult, hooksResult, mcpResult] = await Promise.all([
+        settle(rpc.request('config/read', { cwd, includeLayers: true })),
+        settle(rpc.request('hooks/list', { cwds: [cwd] })),
+        settle(mcpServersFor(rpc, sessionId)),
+      ])
+      const config = configResult.value
+      const layer = projectLayerOf(config)
+      const trusted = projectTrustedIn(config?.config?.projects, cwd) || layer?.disabledReason === null
+      const projectServers = projectMcpConfigOf(config)
+      const warnings = []
+      if (configResult.error !== undefined) warnings.push(configResult.error)
+      let hooks
+      if (hooksResult.error === undefined) hooks = hooksFromResponse(hooksResult.value, warnings)
+      else {
+        hooks = []
+        warnings.push(hooksResult.error)
+      }
+      if (!trusted) {
+        const preview = previewProjectHooks(cwd)
+        hooks.push(...preview.hooks)
+        warnings.push(...preview.warnings)
+      }
+      const servers = reviewCodexMcpServers(mcpResult.value ?? [], projectServers, trusted)
+      return {
+        trusted: trusted === true,
+        mcpServers: servers,
+        hooks,
+        hookPolicy: null,
+        warnings,
+        ...(mcpResult.error === undefined ? {} : { mcpError: mcpResult.error }),
+      }
+    },
+
+    async auditTrust(sessionId, cwd) {
+      const rpc = await ensure()
+      const result = await rpc.request('config/value/write', {
+        keyPath: `projects.${JSON.stringify(cwd)}.trust_level`,
+        value: 'trusted',
+        mergeStrategy: 'upsert',
+      })
+      if (result?.status !== undefined && result.status !== 'ok') throw new Error(`codex: could not trust project: ${result.status}`)
+      return { trusted: true }
+    },
+
+    async auditHook(sessionId, cwd, key, trusted) {
+      if (typeof key !== 'string' || key === '') throw new Error('codex: a hook key is required')
+      const rpc = await ensure()
+      const response = await rpc.request('hooks/list', { cwds: [cwd] })
+      let hook
+      for (const entry of response?.data ?? []) {
+        for (const row of entry?.hooks ?? []) if (row?.key === key) hook = row
+      }
+      if (hook === undefined) throw new Error(`codex: hook not found: ${key}`)
+      if (hook.isManaged === true || hook.trustStatus === 'managed') {
+        const error = new Error('codex: managed hooks cannot be changed')
+        error.code = 'unsupported'
+        throw error
+      }
+      const keyPath = `hooks.state.${JSON.stringify(key)}.trusted_hash`
+      let value = null
+      if (trusted === true) {
+        if (typeof hook.currentHash !== 'string' || hook.currentHash === '') throw new Error(`codex: hook has no current hash: ${key}`)
+        value = hook.currentHash
+      }
+      const result = await rpc.request('config/value/write', { keyPath, value, mergeStrategy: 'upsert' })
+      if (result?.status !== undefined && result.status !== 'ok') throw new Error(`codex: could not update hook trust: ${result.status}`)
+      return { key, trusted: trusted === true }
+    },
 
     // One shared app-server serves every thread, so a thread only stays closeable
     // while that process is up.

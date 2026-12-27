@@ -83,6 +83,15 @@ test('the start doorway opens a type in the guide tab place', () => {
   assert.ok(!state.bySession.k.tabs.some(t => t.id === guideId))
 })
 
+test('the start doorway offers review as a tab type', () => {
+  const type = TAB_TYPES.find(item => item.kind === 'review')
+  assert.ok(type)
+  assert.equal(type.titleKey, 'sidebar.tab.review')
+  assert.equal(type.descriptionKey, 'review.guideDescription')
+  const state = openKind(empty, 'k', 'review', undefined, 1000)
+  assert.equal(state.bySession.k.tabs[0].kind, 'review')
+})
+
 test('the start doorway offers VS Code as a tab type', () => {
   const type = TAB_TYPES.find(item => item.kind === 'vscode')
   assert.ok(type)

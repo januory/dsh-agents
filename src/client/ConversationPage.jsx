@@ -36,7 +36,7 @@ function latestTurnErrorRendered(events, turn) {
  * composer below. It is a root main panel, so it carries no dsh session.
  */
 export function ConversationPage(props) {
-  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, consumeEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
+  const { t, renderFactorySlot, useAgentView, useAgentTranscript, useAgentTranscriptPolicy, useAgentVscode, useAgentHost, useAgentProviders, useAgentSessions, useAgentModels, useAgentSidebar, usePickerDirectoryFlow, send, cancel, answer, answerQuestion, loadTaskOutput, stopTask, loadEarlier, consumeEarlier, open, openSubagent, loadSubagentTranscript, refreshSubagents, setSource, setLaunch, addWorkspace, compact, goal, goalGet, mcp, audit, compactionSummary, rename, review, command, resumeSession, closeSession, refreshModels, sidebar } = props
   const source = useAgentView(s => s.source)
   const transcript = useAgentTranscript(s => s)
   const transcriptPolicy = useAgentTranscriptPolicy(s => s)
@@ -178,6 +178,10 @@ export function ConversationPage(props) {
     sidebar.openKind(sessionKey, 'compaction', { id: boundaryId }, window.innerWidth)
     sidebar.setExpanded(sessionKey, true, window.innerWidth)
   }
+  const openReview = () => {
+    sidebar.openKind(sessionKey, 'review', undefined, window.innerWidth)
+    sidebar.setExpanded(sessionKey, true, window.innerWidth)
+  }
   const sidebarSurface = useAgentSidebar(s => s.bySession[sessionKey])
   const sidebarExpanded = sidebarSurface?.expanded ?? false
   const sidebarWidth = sidebarSurface?.width ?? 0
@@ -282,6 +286,7 @@ export function ConversationPage(props) {
       onCwdChange={setNewCwd}
       onNew={() => open(source, null, { cwd: transcript.cwd ?? session?.cwd })}
       onReview={target => review(source, session?.id, transcript.cwd ?? session?.cwd, target)}
+      onOpenReview={openReview}
       onCommand={(providerId, op, arg) => command(providerId, session?.id, transcript.cwd ?? session?.cwd, op, arg)}
       onResume={query => resumeSession(source, query)}
       onCopyLast={() => {
@@ -442,6 +447,7 @@ export function ConversationPage(props) {
           sessionId={rootId ?? session?.id}
           cwd={rootRow?.cwd ?? transcript.cwd ?? session?.cwd}
           mcp={mcp}
+          audit={audit}
           compactionSummary={compactionSummary}
           rootId={rootId}
           subagents={lineageEntries}

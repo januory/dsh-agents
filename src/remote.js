@@ -52,6 +52,7 @@ export const INVOCATIONS = [
   invocation('commandSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('op'), jsonParameter('arg', { optional: true })]),
   invocation('goalSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('op'), jsonParameter('objective', { optional: true })]),
   invocation('mcpSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('op'), jsonParameter('payload', { optional: true })]),
+  invocation('auditSession', [jsonParameter('provider'), jsonParameter('sessionId'), jsonParameter('cwd'), jsonParameter('op'), jsonParameter('payload', { optional: true })]),
   invocation('startTurn', [jsonParameter('provider'), jsonParameter('request')]),
   invocation('steerTurn', [jsonParameter('turnId'), jsonParameter('request')]),
   invocation('pollTurn', [jsonParameter('turnId'), jsonParameter('afterSeq')]),

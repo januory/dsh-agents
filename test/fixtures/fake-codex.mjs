@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 
 const log = process.env.FAKE_CODEX_LOG
@@ -20,6 +21,108 @@ if (process.argv.includes('--version')) {
 const threads = new Map()
 const subscribed = new Set()
 let goal = null
+const codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
+const projectTrust = new Map()
+const hookTrust = new Map()
+const readJson = path => { try { const value = JSON.parse(readFileSync(path, 'utf8')); return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {} } catch { return {} } }
+const splitKeyPath = path => {
+  const parts = []
+  let current = ''
+  for (let i = 0; i < path.length; i++) {
+    const ch = path[i]
+    if (ch === '"') {
+      let end = i + 1
+      while (end < path.length && path[end] !== '"') end += path[end] === '\\' ? 2 : 1
+      current += path.slice(i, end + 1)
+      i = end
+    } else if (ch === '.') {
+      parts.push(current)
+      current = ''
+    } else {
+      current += ch
+    }
+  }
+  parts.push(current)
+  return parts.map(part => part.startsWith('"') ? JSON.parse(part) : part)
+}
+const persistCodexConfig = () => {
+  mkdirSync(codexHome, { recursive: true })
+  const lines = ['model = "fake-codex"']
+  for (const [cwd, trusted] of projectTrust) {
+    if (!trusted) continue
+    lines.push('', `[projects.${JSON.stringify(cwd)}]`, 'trust_level = "trusted"')
+  }
+  for (const [key, hash] of hookTrust) {
+    if (hash === null) continue
+    lines.push('', `[hooks.state.${JSON.stringify(key)}]`, `trusted_hash = ${JSON.stringify(hash)}`)
+  }
+  writeFileSync(join(codexHome, 'config.toml'), `${lines.join('\n')}\n`)
+}
+const parseProjectConfig = cwd => {
+  const path = join(cwd, '.codex', 'config.toml')
+  if (!existsSync(path)) return {}
+  const servers = {}
+  let current = null
+  for (const raw of readFileSync(path, 'utf8').split('\n')) {
+    const line = raw.trim()
+    const section = line.match(/^\[mcp_servers\.(.+)\]$/)
+    if (section !== null) {
+      const name = section[1].startsWith('"') ? JSON.parse(section[1]) : section[1]
+      servers[name] = servers[name] ?? {}
+      current = servers[name]
+      continue
+    }
+    if (line.startsWith('[') && line.endsWith(']')) { current = null; continue }
+    if (current === null) continue
+    if (/^enabled\s*=\s*false$/.test(line)) current.enabled = false
+    else if (/^enabled\s*=\s*true$/.test(line)) current.enabled = true
+  }
+  return servers
+}
+const isTrusted = cwd => projectTrust.get(cwd) === true || projectTrust.get((() => { try { return realpathSync(cwd) } catch { return cwd } })()) === true
+const hooksFromFile = (cwd, path, source) => {
+  if (!existsSync(path)) return []
+  const data = readJson(path)
+  const hooks = []
+  for (const [eventLabel, entries] of Object.entries(data.hooks ?? {})) {
+    if (!Array.isArray(entries)) continue
+    const snake = eventLabel.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+    entries.forEach((entry, entryIndex) => {
+      (Array.isArray(entry?.hooks) ? entry.hooks : []).forEach((handler, hookIndex) => {
+        const type = handler?.type ?? 'command'
+        const key = `${path}:${snake}:${entryIndex}:${hookIndex}`
+        const command = type === 'command' ? (handler?.command ?? '') : undefined
+        const server = type === 'mcpTool' ? handler?.server : undefined
+        const tool = type === 'mcpTool' ? handler?.tool : undefined
+        const currentHash = `sha256:${createHash('sha256').update(JSON.stringify({ eventLabel, matcher: entry?.matcher ?? null, type, command, server, tool })).digest('hex')}`
+        const trustedHash = hookTrust.get(key)
+        const trustStatus = trustedHash === undefined || trustedHash === null ? 'untrusted' : trustedHash === currentHash ? 'trusted' : 'modified'
+        hooks.push({
+          key,
+          eventName: `${eventLabel[0].toLowerCase()}${eventLabel.slice(1)}`,
+          handlerType: type,
+          ...(command === undefined ? {} : { command }),
+          ...(server === undefined ? {} : { server }),
+          ...(tool === undefined ? {} : { tool }),
+          matcher: entry?.matcher ?? null,
+          sourcePath: path,
+          source,
+          displayOrder: hookIndex,
+          enabled: handler?.enabled !== false,
+          isManaged: false,
+          currentHash,
+          trustStatus,
+        })
+      })
+    })
+  }
+  return hooks
+}
+const hooksFor = cwd => {
+  const hooks = [...hooksFromFile(cwd, join(codexHome, 'hooks.json'), 'user')]
+  if (isTrusted(cwd)) hooks.push(...hooksFromFile(cwd, join(cwd, '.codex', 'hooks.json'), 'project'))
+  return hooks
+}
 const out = frame => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`)
 const reply = (id, result) => out({ id, result })
 const notify = (method, params) => out({ method, params })
@@ -436,8 +539,39 @@ rl.on('line', line => {
     case 'plugin/list':
       reply(id, { marketplaces: [{ name: 'local', plugins: [{ id: 'p1', name: 'plugin-one', installed: true, interface: { displayName: 'Plugin One', shortDescription: 'Does things' } }] }] })
       return
-    case 'config/read':
-      reply(id, { config: { model: 'fake-codex', approval_policy: 'on-request', sandbox_mode: 'workspace-write', model_reasoning_effort: 'high' }, origins: {} })
+    case 'config/read': {
+      const layers = []
+      if (params.includeLayers === true && typeof params.cwd === 'string') {
+        layers.push({ name: { type: 'project' }, config: { mcp_servers: parseProjectConfig(params.cwd) }, disabledReason: isTrusted(params.cwd) ? null : 'untrusted' })
+      }
+      const projects = {}
+      for (const [cwd, trusted] of projectTrust) if (trusted) projects[cwd] = { trust_level: 'trusted' }
+      reply(id, {
+        config: { model: 'fake-codex', approval_policy: 'on-request', sandbox_mode: 'workspace-write', model_reasoning_effort: 'high', projects },
+        origins: {},
+        ...(params.includeLayers === true ? { layers } : {}),
+      })
+      return
+    }
+    case 'config/value/write': {
+      const parts = splitKeyPath(params.keyPath ?? '')
+      if (parts.length === 3 && parts[0] === 'projects' && parts[2] === 'trust_level') {
+        const trusted = params.value === 'trusted'
+        projectTrust.set(parts[1], trusted)
+      } else if (parts.length === 4 && parts[0] === 'hooks' && parts[1] === 'state' && parts[3] === 'trusted_hash') {
+        hookTrust.set(parts[2], typeof params.value === 'string' ? params.value : null)
+      } else {
+        out({ id, error: { code: -32602, message: `unsupported key path ${params.keyPath}` } })
+        return
+      }
+      persistCodexConfig()
+      reply(id, { status: 'ok' })
+      return
+    }
+    case 'hooks/list':
+      reply(id, {
+        data: (Array.isArray(params.cwds) ? params.cwds : []).map(cwd => ({ cwd, hooks: hooksFor(cwd), warnings: [], errors: [] })),
+      })
       return
     case 'account/usage/read':
       reply(id, { summary: { lifetimeTokens: 1234 }, threadUsage: { threadId: params.threadId, estimatedUsageCreditsMicros: 5, groups: [] } })
@@ -522,16 +656,22 @@ rl.on('line', line => {
       reply(id, { data: page.data, nextCursor: page.nextCursor })
       return
     }
-    case 'mcpServerStatus/list':
-      reply(id, {
-        data: [
-          { name: 'alpha', runtimeStatus: 'connected', tools: { read_file: { name: 'read_file', annotations: { readOnlyHint: true } }, write_file: { name: 'write_file', annotations: { readOnlyHint: false } } } },
-          { name: 'beta', runtimeStatus: 'authenticationRequired', tools: {} },
-          { name: 'gamma', runtimeStatus: 'disabled', tools: {} },
-        ],
-        nextCursor: null,
-      })
+    case 'mcpServerStatus/list': {
+      const data = [
+        { name: 'alpha', runtimeStatus: 'connected', tools: { read_file: { name: 'read_file', annotations: { readOnlyHint: true } }, write_file: { name: 'write_file', annotations: { readOnlyHint: false } } } },
+        { name: 'beta', runtimeStatus: 'authenticationRequired', tools: {} },
+        { name: 'gamma', runtimeStatus: 'disabled', tools: {} },
+      ]
+      for (const [cwd, trusted] of projectTrust) {
+        if (!trusted) continue
+        for (const [name, cfg] of Object.entries(parseProjectConfig(cwd))) {
+          if (data.some(server => server.name === name)) continue
+          data.push({ name, runtimeStatus: cfg.enabled === false ? 'disabled' : 'connected', tools: {} })
+        }
+      }
+      reply(id, { data, nextCursor: null })
       return
+    }
     default:
       if (id !== undefined) out({ id, error: { code: -32601, message: `unknown method ${method}` } })
   }
