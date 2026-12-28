@@ -70,7 +70,7 @@ test('mcpStatus normalizes servers and tool annotations, then reaps the query ch
     assert.equal(beta.error, 'connection refused')
     assert.deepEqual(beta.tools, [])
     assert.equal(s.spawns(), 1)
-    await waitExits(s, 1)
+    assert.equal(s.exits(), 1)
   } finally {
     await s.cleanup()
   }

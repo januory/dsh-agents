@@ -985,6 +985,13 @@ export function createClaudeProvider(config) {
     return out
   }
 
+  function waitClosed(child, timeoutMs) {
+    return new Promise(resolve => {
+      const timer = setTimeout(resolve, timeoutMs)
+      child.closed.then(() => { clearTimeout(timer); resolve() })
+    })
+  }
+
   // MCP config is cwd/user/project scoped, not session specific: a query child
   // needs only the cwd, so it never resumes and never clashes with a live turn.
   async function withFreshChild(cwd, initRequest, fn) {
@@ -1013,6 +1020,7 @@ export function createClaudeProvider(config) {
     } finally {
       entry.child.endInput()
       entry.child.kill()
+      await waitClosed(entry.child, 5_000)
     }
   }
 

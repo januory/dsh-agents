@@ -90,7 +90,7 @@ function cmdLaunch(command, args) {
 /**
  * Spawn a CLI and deliver stdout line by line.
  * @param {{ command: string, args: string[], cwd: string, env?: Record<string,string>, onLine: (line: string) => void, onStderr?: (text: string) => void, onExit: (info: { code: number | null, signal: string | null }) => void, onError: (error: Error) => void }} spec
- * @returns {{ write: (text: string) => void, endInput: () => void, kill: () => void, pid: number | undefined, stderr: () => string }}
+ * @returns {{ write: (text: string) => void, endInput: () => void, kill: () => void, pid: number | undefined, stderr: () => string, closed: Promise<void> }}
  */
 export function spawnLines(spec) {
   const wrapped = windows && /\.(cmd|bat)$/i.test(spec.command) ? cmdLaunch(spec.command, spec.args) : undefined
@@ -106,6 +106,8 @@ export function spawnLines(spec) {
   let stdoutRest = ''
   let stderrText = ''
   let exited = false
+  let resolveClosed
+  const closed = new Promise(resolve => { resolveClosed = resolve })
   const settle = info => {
     if (exited) return
     exited = true
@@ -115,6 +117,7 @@ export function spawnLines(spec) {
       stdoutRest = ''
     }
     spec.onExit(info)
+    resolveClosed()
   }
   child.stdout.setEncoding('utf8')
   child.stdout.on('data', chunk => {
@@ -144,6 +147,7 @@ export function spawnLines(spec) {
     write: text => { if (!exited && child.stdin.writable) child.stdin.write(text) },
     endInput: () => { if (!exited && child.stdin.writable) child.stdin.end() },
     stderr: () => stderrText,
+    closed,
     kill: () => {
       if (exited) return
       killTree(child, 'SIGTERM')
