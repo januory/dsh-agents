@@ -730,6 +730,8 @@ export function createClaudeProvider(config) {
             config.onCapacity?.(model, info.contextWindow)
           }
         }
+        // Resume reports orphaned background tasks with a synthetic result before replaying the queued user message.
+        if (frame.type === 'result' && frame.origin?.kind === 'task-notification') return
         const turn = entry.current
         // An interrupt's trailing frames belong to the aborted turn, even if
         // the user already started the next one on the same child.

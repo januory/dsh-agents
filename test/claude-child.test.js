@@ -353,6 +353,23 @@ test('a string-content command replay consumes the queued message so the result 
   }
 })
 
+test('a resume task-notification result does not settle the queued user turn', async () => {
+  const s = setup()
+  try {
+    const first = await s.turns.start(s.provider, { cwd: s.cwd, text: 'hello' })
+    const { sessionId } = await waitStatus(s.turns, first.turnId, ['done'])
+    const resumed = await s.turns.start(s.provider, { cwd: s.cwd, sessionId, text: 'RESUME_NOTIFICATION' })
+    await sleep(30)
+    const mid = s.turns.poll(resumed.turnId, 0)
+    assert.equal(mid.status, 'running')
+    assert.ok(!mid.events.some(e => e.type === 'assistant' && e.text === 'echo:RESUME_NOTIFICATION'))
+    const done = await waitStatus(s.turns, resumed.turnId, ['done'])
+    assert.ok(done.events.some(e => e.type === 'assistant' && e.text === 'echo:RESUME_NOTIFICATION'))
+  } finally {
+    await s.cleanup()
+  }
+})
+
 test('a rename local command settles from its marked result without a user replay', async () => {
   const s = setup()
   try {

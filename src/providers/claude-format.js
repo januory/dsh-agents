@@ -394,6 +394,8 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
       continue
     }
     if (record.type === 'assistant') {
+      // The CLI writes this placeholder when resuming past an orphaned task notification; it is not a reply.
+      if (record.message?.model === '<synthetic>' && userTextOf(record.message).trim() === 'No response requested.') continue
       const blocks = Array.isArray(record.message?.content) ? record.message.content : []
       if (blocks.length > 0) markContent(time)
       for (const block of blocks) {

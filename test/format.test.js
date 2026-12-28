@@ -53,6 +53,16 @@ test('claude keeps a user prompt that merely quotes a command tag', () => {
   assert.deepEqual(events.map(e => [e.type, e.text]), [['user', 'why does <local-command-stdout> show up in my transcript?'], ['assistant', 'answer']])
 })
 
+test('claude drops the synthetic no-response placeholder left by resume', () => {
+  const events = content(parseClaudeRecords([
+    { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: 'hi' } },
+    { type: 'assistant', uuid: 'a1', timestamp: iso(1100), message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } },
+    { type: 'user', uuid: 'u2', timestamp: iso(1200), message: { role: 'user', content: 'continue' } },
+    { type: 'assistant', uuid: 'a2', timestamp: iso(1300), message: { model: 'claude', content: [{ type: 'text', text: 'ok' }] } },
+  ]))
+  assert.deepEqual(events.filter(e => e.type === 'assistant').map(e => e.text), ['ok'])
+})
+
 test('claude keeps the compact boundary and drops the summary it writes for the model', () => {
   const events = parseClaudeRecords([
     { type: 'assistant', uuid: 'a1', timestamp: iso(1000), message: { content: [{ type: 'text', text: 'before' }] } },

@@ -296,6 +296,14 @@ rl.on('line', line => {
     out({ type: 'result', subtype: 'success', is_error: false, result: `Session renamed to: ${name}`, local_command: 'rename', num_turns: 0, duration_ms: 5, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: { [model]: { contextWindow: 200000 } }, session_id: sessionId })
     return
   }
+  if (text === 'RESUME_NOTIFICATION') {
+    out({ type: 'system', subtype: 'task_notification', task_id: 'orphan', status: 'completed', summary: 'Orphaned background task completed', session_id: sessionId })
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 0, duration_ms: 0, total_cost_usd: 12.5, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, origin: { kind: 'task-notification' }, session_id: sessionId })
+    record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content } })
+    out({ type: 'user', session_id: sessionId, message: { role: 'user', content }, isReplay: true })
+    setTimeout(() => { assistant([{ type: 'text', text: `echo:${text}` }]); result(`echo:${text}`) }, 100)
+    return
+  }
   record({ type: 'user', uuid: randomUUID(), message: { role: 'user', content } })
   out({ type: 'user', session_id: sessionId, message: { role: 'user', content }, isReplay: true })
   if (text === 'BG' || text === 'AGENT' || text === 'SLOW') { background(text); return }
