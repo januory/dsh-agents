@@ -12,6 +12,7 @@ import { ImageViewer } from './ImageViewer.jsx'
 import { splitMediaMarkdown } from './markdown-media.js'
 import { attachmentUrl, localMediaUrl, mediaKind } from './uploads.js'
 import { buildTranscript, processTitle, thinkingTitle } from './transcript-groups.js'
+import { questionAnswerValues } from './question-answers.js'
 import { presentationPolicyFor } from './transcript-policy.js'
 import css from './Transcript.module.css'
 
@@ -539,7 +540,7 @@ function QuestionReply({ event, sent, t }) {
         <UserMessageBubble className={css.questionReply} role="group" aria-label={t('question.title')}>
           <dl className={css.questionReplyList}>
             {questions.map((q, i) => {
-              const values = (answers[i] ?? []).filter(answer => answer !== '')
+              const values = questionAnswerValues(answers[i])
               return (
                 <div key={q.key ?? i}>
                   <dt className={css.questionReplyQuestion}>
@@ -583,7 +584,7 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
     if (text.trim() === '' || onChoice === undefined) return
     const answer = await onChoice(text)
     if (answer?.ok === false) return
-    setSent(answers.map(list => list.join(', ')))
+    setSent(answers)
   }
   if (!pending) return <QuestionReply event={event} sent={sent} t={t} />
   return (
