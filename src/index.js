@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import { INVOCATIONS, NAMESPACE, PACKAGE, REGISTRY_KEY, failure } from './remote.js'
-import { mediaTypeOf, readUpload, saveUpload, uploadPath } from './uploads.js'
+import { mediaTypeOf, mediaTypeOfPath, readUpload, saveUpload, uploadPath } from './uploads.js'
+import { serveMedia } from './media.js'
 import { AgentCliRegistry } from './registry.js'
 import { TurnManager } from './turns.js'
 import { applyOverlay, mergeLaunchOptions, normalizeWorkspaceOrder, overlayKey, providerWorkspaceNames, providerWorkspaceOrder, providerWorkspaces, readState, reportedCapacity, sessionOptions, setSessionUnread, writeState } from './store.js'
@@ -622,10 +623,30 @@ export function apply(ctx, config) {
           const id = new URL(request.url).searchParams.get('id') ?? ''
           const file = uploadPath(id)
           if (file === null || !existsSync(file)) return json({ ok: false, error: 'unknown attachment' }, 404)
-          const bytes = readFileSync(file)
-          const headers = { 'Content-Type': mediaTypeOf(id), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'private, max-age=86400' }
-          if (request.method === 'HEAD') return new Response(null, { headers })
-          return new Response(bytes, { headers })
+          return serveMedia(request, file, mediaTypeOf(id), { cacheControl: 'private, max-age=86400' })
+        },
+      }),
+      connection.fetch.register({
+        path: '/api/agent-cli.media',
+        methods: ['GET', 'HEAD'],
+        requestBody: 'buffered',
+        fetch: async request => {
+          const params = new URL(request.url).searchParams
+          const raw = params.get('path') ?? ''
+          const cwd = params.get('cwd') ?? ''
+          if (raw === '' || raw.includes('\0')) return json({ ok: false, error: 'path required' }, 400)
+          let file
+          if (isAbsolute(raw)) file = resolve(raw)
+          else if (cwd !== '' && !cwd.includes('\0') && isAbsolute(cwd)) file = resolve(cwd, raw)
+          else return json({ ok: false, error: 'absolute path required' }, 400)
+          const mediaType = mediaTypeOfPath(file)
+          if (mediaType === undefined) return json({ ok: false, error: 'unsupported media type' }, 415)
+          try {
+            if (!statSync(file).isFile()) return json({ ok: false, error: 'not found' }, 404)
+          } catch {
+            return json({ ok: false, error: 'not found' }, 404)
+          }
+          return serveMedia(request, file, mediaType)
         },
       }),
     ]

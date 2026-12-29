@@ -12,3 +12,17 @@ export async function uploadImage(file) {
 export function attachmentUrl(id) {
   return `/api/agent-cli.attachment?id=${encodeURIComponent(id)}`
 }
+
+export function mediaKind(mediaType) {
+  const type = String(mediaType ?? '').toLowerCase()
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('audio/')) return 'audio'
+  if (type.startsWith('video/')) return 'video'
+  return undefined
+}
+
+export function localMediaUrl(path, cwd) {
+  const params = new URLSearchParams({ path })
+  if (typeof cwd === 'string' && cwd !== '') params.set('cwd', cwd)
+  return `/api/agent-cli.media?${params.toString()}`
+}

@@ -1,16 +1,117 @@
-import { readFileSync } from 'node:fs'
-import { saveUpload } from '../uploads.js'
+import { mediaKind, saveDataUrl, saveLocalMedia } from '../uploads.js'
 
 const MAX_OUTPUT = 64 * 1024
-const IMAGE_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
+const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/
+const TRUNCATED_OUTPUT = /\r?\n\.\.\. command output truncated[^\n]*\r?\n/
+
+function base64OutputParts(text) {
+  if (typeof text !== 'string') return undefined
+  const value = text.trim()
+  const match = TRUNCATED_OUTPUT.exec(value)
+  if (match !== null) {
+    const head = value.slice(0, match.index)
+    const tail = value.slice(match.index + match[0].length)
+    if (head === '' || tail === '' || !BASE64_LINE.test(head) || !BASE64_LINE.test(tail)) return undefined
+    return { head, tail }
+  }
+  if (value.length % 4 !== 0 || !BASE64_LINE.test(value)) return undefined
+  return { head: value }
+}
+
+function mediaTypeOfBase64Head(head) {
+  if (head.length < 16) return undefined
+  const headText = head.slice(0, 96).replace(/=+$/, '')
+  if (!BASE64_LINE.test(headText)) return undefined
+  const bytes = Buffer.from(headText, 'base64')
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WAVE') return 'audio/wav'
+  if (bytes.length >= 4 && (bytes.subarray(0, 3).toString('latin1') === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) return 'audio/mpeg'
+  if (bytes.length >= 4 && bytes.subarray(0, 4).toString('latin1') === 'OggS') return 'audio/ogg'
+  if (bytes.length >= 4 && bytes.subarray(0, 4).toString('latin1') === 'fLaC') return 'audio/flac'
+  if (bytes.length >= 12 && bytes.subarray(4, 8).toString('latin1') === 'ftyp') return /^(M4A |M4B |F4A )/.test(bytes.subarray(8, 12).toString('latin1')) ? 'audio/mp4' : 'video/mp4'
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video/webm'
+  return undefined
+}
+
+function padBase64(value) {
+  const remainder = value.length % 4
+  if (remainder === 0) return value
+  if (remainder === 1) return value.slice(0, -1)
+  return `${value}${'='.repeat(4 - remainder)}`
+}
+
+export function parseBase64Media(text) {
+  const parts = base64OutputParts(text)
+  if (parts === undefined) return undefined
+  const mediaType = mediaTypeOfBase64Head(parts.head)
+  if (mediaType === undefined) return undefined
+  return { mediaType, ...parts }
+}
+
+function base64Media(text) {
+  const parsed = parseBase64Media(text)
+  if (parsed === undefined) return undefined
+  const data = parsed.tail === undefined ? parsed.head : padBase64(parsed.head)
+  return saveDataUrl(`data:${parsed.mediaType};base64,${data}`)
+}
 
 // ViewImage points at a local file the agent read; copy it into uploads so the
 // transcript can offer a clickable preview.
 function fileImages(path) {
-  if (typeof path !== 'string') return undefined
-  const mediaType = IMAGE_EXT[path.split('.').pop()?.toLowerCase()]
-  if (mediaType === undefined) return undefined
-  try { return [{ id: saveUpload(mediaType, readFileSync(path)), mediaType }] } catch { return undefined }
+  const stored = saveLocalMedia(path)
+  return stored !== undefined && mediaKind(stored.mediaType) === 'image' ? [stored] : undefined
+}
+
+function mediaFromPart(part, hint) {
+  if (part === null || typeof part !== 'object') return undefined
+  if (typeof part.path === 'string') return saveLocalMedia(part.path)
+  if (typeof part.data === 'string') {
+    const mime = part.mimeType ?? part.mime_type ?? part.mediaType ?? part.media_type
+    if (typeof mime === 'string' && mime.startsWith(`${hint}/`)) return saveDataUrl(`data:${mime};base64,${part.data}`)
+  }
+  const source = part.source
+  if (source !== null && typeof source === 'object' && source.type === 'base64' && typeof source.data === 'string') {
+    const mime = source.media_type ?? source.mediaType ?? (hint === 'image' ? 'image/png' : hint === 'audio' ? 'audio/wav' : 'video/mp4')
+    return saveDataUrl(`data:${mime};base64,${source.data}`)
+  }
+  const url = hint === 'image'
+    ? part.image_url ?? part.imageUrl ?? part.url
+    : hint === 'audio' ? part.audio_url ?? part.audioUrl ?? part.url : part.video_url ?? part.videoUrl ?? part.url
+  if (typeof url === 'string' && url.startsWith('data:')) return saveDataUrl(url)
+  return undefined
+}
+
+function parseContent(content) {
+  const textParts = []
+  const images = []
+  const media = []
+  let missingImages = 0
+  let missingMedia = 0
+  const push = saved => {
+    if (saved === undefined) return false
+    if (mediaKind(saved.mediaType) === 'image') images.push(saved)
+    else media.push(saved)
+    return true
+  }
+  for (const part of content) {
+    if (typeof part === 'string') {
+      textParts.push(part)
+      continue
+    }
+    if (part === null || typeof part !== 'object') continue
+    const type = String(part.type ?? '').toLowerCase()
+    if (type === 'text' || type === 'input_text' || type === 'output_text' || type === 'inputtext') {
+      textParts.push(part.text ?? '')
+    } else if (type === 'image' || type === 'input_image' || type === 'inputimage') {
+      if (!push(mediaFromPart(part, 'image'))) { missingImages += 1; textParts.push('[image]') }
+    } else if (type === 'audio' || type === 'input_audio' || type === 'inputaudio') {
+      if (!push(mediaFromPart(part, 'audio'))) { missingMedia += 1; textParts.push('[audio]') }
+    } else if (type === 'video' || type === 'input_video' || type === 'inputvideo') {
+      if (!push(mediaFromPart(part, 'video'))) { missingMedia += 1; textParts.push('[video]') }
+    } else if (type !== '' && type !== 'encrypted_content') {
+      textParts.push(`[${part.type}]`)
+    }
+  }
+  return { text: textParts.join('\n'), images, media, missingImages, missingMedia }
 }
 
 function cap(text) {
@@ -21,8 +122,13 @@ function cap(text) {
 function textOf(content) {
   if (!Array.isArray(content)) return typeof content === 'string' ? content : ''
   return content.map(part => {
-    if (part.type === 'text' || part.type === 'input_text' || part.type === 'output_text') return part.text ?? ''
-    if (part.type === 'image' || part.type === 'input_image' || part.type === 'localImage') return '[image]'
+    if (typeof part === 'string') return part
+    if (part === null || typeof part !== 'object') return ''
+    const type = String(part.type ?? '').toLowerCase()
+    if (type === 'text' || type === 'input_text' || type === 'output_text' || type === 'inputtext') return part.text ?? ''
+    if (type === 'image' || type === 'input_image' || type === 'inputimage' || type === 'localimage') return '[image]'
+    if (type === 'audio' || type === 'input_audio' || type === 'inputaudio' || type === 'localaudio') return '[audio]'
+    if (type === 'video' || type === 'input_video' || type === 'inputvideo' || type === 'localvideo') return '[video]'
     return ''
   }).filter(Boolean).join('\n')
 }
@@ -121,10 +227,17 @@ export function mergeCodexTasks(previous, fresh, now = Date.now()) {
 }
 
 function mcpOutput(result, error) {
-  if (error) return cap(typeof error === 'string' ? error : error.message ?? JSON.stringify(error))
-  if (result === undefined || result === null) return ''
-  if (Array.isArray(result.content)) return cap(textOf(result.content))
-  return cap(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+  if (error) return { output: cap(typeof error === 'string' ? error : error.message ?? JSON.stringify(error)) }
+  if (result === undefined || result === null) return { output: '' }
+  if (Array.isArray(result.content)) {
+    const parsed = parseContent(result.content)
+    return {
+      output: cap(parsed.text),
+      ...(parsed.images.length > 0 ? { images: parsed.images } : {}),
+      ...(parsed.media.length > 0 ? { media: parsed.media } : {}),
+    }
+  }
+  return { output: cap(typeof result === 'string' ? result : JSON.stringify(result, null, 2)) }
 }
 
 function diffContentBytes(diff) {
@@ -166,15 +279,30 @@ export function codexItemToEvent(item, ts, done) {
       const parts = Array.isArray(item.content) ? item.content.filter(entry => entry.type === 'text' || entry.type === 'input_text' || entry.type === 'output_text') : item.content
       const text = textOf(parts)
       const images = []
+      const media = []
       let imageCount = 0
-      for (const entry of item.content ?? []) {
-        if (entry.type === 'localImage') {
+      let mediaCount = 0
+      for (const entry of Array.isArray(item.content) ? item.content : []) {
+        const type = String(entry?.type ?? '').toLowerCase()
+        if (type === 'localimage') {
           const found = fileImages(entry.path)
           if (found) images.push(...found)
           else imageCount += 1
-        } else if (entry.type === 'image' || entry.type === 'input_image') imageCount += 1
+        } else if (type === 'image' || type === 'input_image' || type === 'inputimage') {
+          const saved = mediaFromPart(entry, 'image')
+          if (saved !== undefined && mediaKind(saved.mediaType) === 'image') images.push(saved)
+          else imageCount += 1
+        } else if (type === 'localaudio' || type === 'localvideo') {
+          const saved = saveLocalMedia(entry.path)
+          if (saved !== undefined && mediaKind(saved.mediaType) !== 'image') media.push(saved)
+          else mediaCount += 1
+        } else if (type === 'audio' || type === 'input_audio' || type === 'inputaudio' || type === 'video' || type === 'input_video' || type === 'inputvideo') {
+          const saved = mediaFromPart(entry, type.includes('video') ? 'video' : 'audio')
+          if (saved !== undefined && mediaKind(saved.mediaType) !== 'image') media.push(saved)
+          else mediaCount += 1
+        }
       }
-      if (text.trim() === '' && images.length === 0 && imageCount === 0) return undefined
+      if (text.trim() === '' && images.length === 0 && imageCount === 0 && media.length === 0 && mediaCount === 0) return undefined
       // The turn's own echo in the live buffer uses the clientUserMessageId;
       // matching it here lets a reopen mid-turn merge instead of duplicate it.
       return {
@@ -184,6 +312,8 @@ export function codexItemToEvent(item, ts, done) {
         text,
         ...(images.length > 0 ? { images } : {}),
         ...(imageCount > 0 ? { imageCount } : {}),
+        ...(media.length > 0 ? { media } : {}),
+        ...(mediaCount > 0 ? { mediaCount } : {}),
       }
     }
     case 'agentMessage': {
@@ -208,19 +338,23 @@ export function codexItemToEvent(item, ts, done) {
       const text = [...(item.summary ?? []), ...(item.content ?? [])].filter(Boolean).join('\n\n')
       return { id, type: 'thinking', ts, text, done }
     }
-    case 'commandExecution':
+    case 'commandExecution': {
+      const output = item.aggregatedOutput ?? ''
+      const media = base64Media(output)
       return {
         id,
         type: 'tool',
         ts,
         name: 'Bash',
         input: { command: item.command, cwd: item.cwd },
-        output: cap(item.aggregatedOutput ?? ''),
+        output: media === undefined ? cap(output) : '',
+        ...(media === undefined ? {} : { media: [media] }),
         exitCode: item.exitCode ?? undefined,
         durationMs: item.durationMs ?? undefined,
         status: done ? toolStatus(item.status) : 'running',
         isError: item.status === 'failed' || item.status === 'declined' || (typeof item.exitCode === 'number' && item.exitCode !== 0),
       }
+    }
     case 'fileChange': {
       const changes = Array.isArray(item.changes) ? item.changes : []
       const contentBytes = fileChangeContentBytes(changes)
@@ -244,24 +378,42 @@ export function codexItemToEvent(item, ts, done) {
         ts,
         name: `${item.server}/${item.tool}`,
         input: item.arguments ?? {},
-        output: mcpOutput(item.result, item.error),
+        ...mcpOutput(item.result, item.error),
         durationMs: item.durationMs ?? undefined,
         status: done ? toolStatus(item.status) : 'running',
         isError: item.error !== undefined && item.error !== null,
       }
-    case 'dynamicToolCall':
+    case 'dynamicToolCall': {
+      const parsed = parseContent(item.contentItems ?? [])
       return {
         id,
         type: 'tool',
         ts,
         name: item.namespace ? `${item.namespace}/${item.tool}` : item.tool,
         input: item.arguments ?? {},
-        output: cap(textOf(item.contentItems ?? [])),
+        output: cap(parsed.text),
+        ...(parsed.images.length > 0 ? { images: parsed.images } : {}),
+        ...(parsed.media.length > 0 ? { media: parsed.media } : {}),
         status: done ? toolStatus(item.status) : 'running',
         isError: item.success === false,
       }
-    case 'functionCallOutput':
+    }
+    case 'functionCallOutput': {
+      if (Array.isArray(item.output)) {
+        const parsed = parseContent(item.output)
+        return {
+          id,
+          type: 'tool',
+          ts,
+          name: item.name,
+          output: cap(parsed.text),
+          ...(parsed.images.length > 0 ? { images: parsed.images } : {}),
+          ...(parsed.media.length > 0 ? { media: parsed.media } : {}),
+          status: 'done',
+        }
+      }
       return { id, type: 'tool', ts, name: item.name, output: cap(typeof item.output === 'string' ? item.output : JSON.stringify(item.output ?? '')), status: 'done' }
+    }
     case 'webSearch':
       return { id, type: 'tool', ts, name: 'WebSearch', input: { query: item.query ?? '' }, output: cap(item.action ? JSON.stringify(item.action) : ''), status: done ? 'done' : 'running' }
     case 'imageView': {

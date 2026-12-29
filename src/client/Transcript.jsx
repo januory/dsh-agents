@@ -3,12 +3,14 @@ import {
   Button, CodeBlock, DisclosureRow, IconAgentsOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineMedium, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
   IconChevronRightOutlineRegular, IconCloseOutlineMedium, IconCodeOutlineMedium, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineMedium, IconEditOutlineRegular,
   IconFilesDiffOutlineMedium, IconGlobeOutlineMedium, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineMedium, IconSearchOutlineRegular,
-  IconSparkleRegular, IconThinkOutlineMedium, IconThinkOutlineRegular, IconWarningOutlineMedium, ImageLightbox, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, Tooltip, UserMessageBubble,
+  IconSparkleRegular, IconThinkOutlineMedium, IconThinkOutlineRegular, IconWarningOutlineMedium, JsonTree, MarkdownText, StateDot, Tag, TerminalBlock, TextShimmer, Tooltip, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { cx } from './cx.js'
 import { SourceIcon, sourceColor } from './SourceIcon.jsx'
 import { basename, formatRunDuration, jsonLabels, markdownLabels, messageClock, runDuration, taskStatusLabel, terminalLabels } from './labels.js'
-import { attachmentUrl } from './uploads.js'
+import { ImageViewer } from './ImageViewer.jsx'
+import { splitMediaMarkdown } from './markdown-media.js'
+import { attachmentUrl, localMediaUrl, mediaKind } from './uploads.js'
 import { buildTranscript, processTitle, thinkingTitle } from './transcript-groups.js'
 import { presentationPolicyFor } from './transcript-policy.js'
 import css from './Transcript.module.css'
@@ -148,13 +150,58 @@ function UserImage({ id, single, t }) {
         {failed ? <span className={css.imageFailed}>{t('image.loadFailed')}</span>
           : <img src={src} alt={t('image.label')} style={fit === null ? undefined : { objectPosition: fit.objectPosition }} onLoad={event => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={() => setFailed(true)} />}
       </button>
-      {open && <ImageLightbox src={src} alt={t('image.original')} labels={{ dialog: t('image.preview'), close: t('image.closePreview') }} onClose={() => setOpen(false)} />}
+      {open && <ImageViewer src={src} alt={t('image.original')} labels={{ dialog: t('image.preview'), close: t('image.closePreview') }} onClose={() => setOpen(false)} />}
     </>
   )
 }
 
+function MediaPlayer({ media, t }) {
+  const kind = mediaKind(media.mediaType) ?? media.kind
+  const src = media.src ?? attachmentUrl(media.id)
+  const [failed, setFailed] = useState(false)
+  if (kind !== 'audio' && kind !== 'video') return null
+  const label = media.label || t(kind === 'video' ? 'media.video' : 'media.audio')
+  return (
+    <figure className={cx(css.mediaCard, kind === 'audio' ? css.audioCard : css.videoCard)}>
+      {failed
+        ? <span className={css.mediaFailed}>{t('media.loadFailed')}</span>
+        : kind === 'audio'
+          ? <audio className={css.audioPlayer} controls preload="metadata" src={src} aria-label={label} onError={() => setFailed(true)} />
+          : <video className={css.videoPlayer} controls playsInline preload="metadata" src={src} aria-label={label} onError={() => setFailed(true)} />}
+      {media.label ? <figcaption className={css.mediaCaption}>{media.label}</figcaption> : null}
+    </figure>
+  )
+}
+
+function LocalMarkdownMedia({ item, cwd, t }) {
+  const src = localMediaUrl(item.path, cwd)
+  const [failed, setFailed] = useState(false)
+  const [open, setOpen] = useState(false)
+  if (item.kind === 'image') {
+    return (
+      <>
+        <button
+          type="button"
+          className={css.mediaImageFrame}
+          title={t('image.openOriginal')}
+          aria-label={item.label || t('image.openOriginal')}
+          disabled={failed}
+          onClick={() => setOpen(true)}
+        >
+          {failed
+            ? <span className={css.mediaFailed}>{t('image.loadFailed')}</span>
+            : <img src={src} alt={item.label || t('image.label')} loading="lazy" onError={() => setFailed(true)} />}
+        </button>
+        {open && <ImageViewer src={src} alt={item.label || t('image.original')} labels={{ dialog: t('image.preview'), close: t('image.closePreview') }} onClose={() => setOpen(false)} />}
+      </>
+    )
+  }
+  return <MediaPlayer media={{ ...item, mediaType: item.kind, src }} t={t} />
+}
+
 const UserItem = memo(function UserItem({ event, t, clockNow }) {
   const images = event.images ?? []
+  const media = event.media ?? []
   const time = Number.isFinite(event.ts) ? event.ts : undefined
   return (
     <div className={css.userRow}>
@@ -164,7 +211,13 @@ const UserItem = memo(function UserItem({ event, t, clockNow }) {
             {images.map(image => <UserImage key={image.id} id={image.id} single={images.length === 1} t={t} />)}
           </div>
         )}
+        {media.length > 0 && (
+          <div className={css.userMedia}>
+            {media.map((item, index) => <MediaPlayer key={mediaKey(item, index)} media={item} t={t} />)}
+          </div>
+        )}
         {event.imageCount > 0 && <div className={css.userImages}><Tag tone="quiet">{t('image.count', { n: event.imageCount })}</Tag></div>}
+        {event.mediaCount > 0 && <div className={css.userImages}><Tag tone="quiet">{t('media.count', { n: event.mediaCount })}</Tag></div>}
         {(event.text ?? '') !== '' && <UserMessageBubble className={css.userBubble}>{event.text}</UserMessageBubble>}
       </div>
       {time !== undefined && (
@@ -176,10 +229,32 @@ const UserItem = memo(function UserItem({ event, t, clockNow }) {
   )
 })
 
-const AssistantItem = memo(function AssistantItem({ event, t }) {
+function mediaKey(item, index) {
+  return item.id ?? `${item.path ?? item.mediaType ?? 'media'}:${index}`
+}
+
+const AssistantItem = memo(function AssistantItem({ event, t, cwd }) {
+  const text = event.text ?? ''
+  const labels = markdownLabels(t)
+  const segments = splitMediaMarkdown(text, cwd)
+  if (!segments.some(segment => segment.type === 'media')) {
+    return (
+      <div className={cx(css.assistantRow, event.commentary && css.commentary)}>
+        <MarkdownText text={text} streaming={event.done === false} labels={labels} />
+      </div>
+    )
+  }
   return (
     <div className={cx(css.assistantRow, event.commentary && css.commentary)}>
-      <MarkdownText text={event.text ?? ''} streaming={event.done === false} labels={markdownLabels(t)} />
+      {segments.map((segment, index) => segment.type === 'markdown'
+        ? <MarkdownText key={`md:${index}`} text={segment.text} streaming={event.done === false} labels={labels} />
+        : (
+          <div key={`media:${index}`} className={css.assistantMedia}>
+            {segment.items.map((item, itemIndex) => (
+              <LocalMarkdownMedia key={`${item.path}:${itemIndex}`} item={item} cwd={cwd} t={t} />
+            ))}
+          </div>
+        ))}
     </div>
   )
 })
@@ -313,11 +388,18 @@ const ToolItem = memo(function ToolItem({ event, t, task }) {
   const output = event.output ?? (typeof event.inputText === 'string' ? event.inputText : '')
   const diff = kind === 'edit' ? diffTextOf(event) : ''
   const images = event.images ?? []
+  const media = event.media ?? []
+  const hasMedia = images.length > 0 || media.length > 0
   // Image reads open so the preview is visible; a manual toggle wins.
-  const open = manual ?? images.length > 0
-  const thumbs = images.length > 0 ? (
-    <div className={css.toolImages}>
-      {images.map(image => <UserImage key={image.id} id={image.id} single={images.length === 1} t={t} />)}
+  const open = manual ?? hasMedia
+  const thumbs = hasMedia ? (
+    <div className={css.toolMedia}>
+      {images.length > 0 && (
+        <div className={css.toolImages}>
+          {images.map(image => <UserImage key={image.id} id={image.id} single={images.length === 1} t={t} />)}
+        </div>
+      )}
+      {media.map((item, index) => <MediaPlayer key={mediaKey(item, index)} media={item} t={t} />)}
     </div>
   ) : null
   let body
@@ -325,14 +407,14 @@ const ToolItem = memo(function ToolItem({ event, t, task }) {
     body = <TerminalBlock command={String(input.command ?? '')} cwd={typeof input.cwd === 'string' ? input.cwd : undefined} output={output} exitCode={event.exitCode} running={running} background={background} labels={terminalLabels(t)} maxLines={12} />
   } else if (diff !== '') {
     body = <CodeBlock code={diff} lang={kind === 'edit' && typeof input.content === 'string' && !event.structured ? langOf(input.file_path) : 'diff'} diff={!(typeof input.content === 'string' && !event.structured)} copyLabel={t('copy')} copiedLabel={t('copied')} />
-  } else if (kind === 'read' && output !== '' && images.length === 0) {
+  } else if (kind === 'read' && output !== '' && !hasMedia) {
     body = <CodeBlock code={output} lang={langOf(input.file_path ?? input.path)} lineNumbers copyLabel={t('copy')} copiedLabel={t('copied')} />
   } else {
     body = (
       <div className={css.genericTool}>
         {input !== null && typeof input === 'object' && Object.keys(input).length > 0 && <JsonTree data={input} label={t('tool.input')} labels={jsonLabels(t)} collapsedStringLines={4} />}
-        {output !== '' && images.length === 0 && <CodeBlock code={output} copyLabel={t('copy')} copiedLabel={t('copied')} />}
-        {output === '' && images.length === 0 && !running && <div className={css.muted}>{t('tool.noOutput')}</div>}
+        {output !== '' && !hasMedia && <CodeBlock code={output} copyLabel={t('copy')} copiedLabel={t('copied')} />}
+        {output === '' && !hasMedia && !running && <div className={css.muted}>{t('tool.noOutput')}</div>}
       </div>
     )
   }
@@ -552,10 +634,10 @@ const QuestionItem = memo(function QuestionItem({ event, t, onQuestion, onChoice
   )
 })
 
-export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, clockNow }) {
+export function TranscriptItem({ event, t, task, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, clockNow, cwd }) {
   switch (event.type) {
     case 'user': return <UserItem event={event} t={t} clockNow={clockNow} />
-    case 'assistant': return <AssistantItem event={event} t={t} />
+    case 'assistant': return <AssistantItem event={event} t={t} cwd={cwd} />
     case 'thinking': return <ThinkingItem event={event} t={t} preview={policy?.settledReasoningPreview === true} />
     case 'notice': return <NoticeItem event={event} />
     case 'context': return <ContextItem event={event} t={t} />
@@ -769,7 +851,7 @@ function TurnProcessControl({ turn, open, canCollapse, onToggle, t }) {
   )
 }
 
-export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, older, onLoadOlder, historyRef }) {
+export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestion, onChoice, onOpenCompaction, older, onLoadOlder, historyRef, cwd }) {
   const byTool = new Map()
   for (const task of tasks ?? []) if (task.toolUseId !== undefined) byTool.set(task.toolUseId, task)
   const resolved = policy ?? presentationPolicyFor('detailed')
@@ -778,7 +860,7 @@ export function Transcript({ events, t, tasks, live, policy, onAnswer, onQuestio
   const [manualGroups, setManualGroups] = useState({})
   const clockNow = useCalendarDay()
   const renderItem = event => (
-    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} clockNow={clockNow} />
+    <TranscriptItem event={event} t={t} task={byTool.get(event.id)} policy={resolved} onAnswer={onAnswer} onQuestion={onQuestion} onChoice={onChoice} onOpenCompaction={onOpenCompaction} clockNow={clockNow} cwd={cwd} />
   )
   const views = turns.map(turn => {
     const foldable = resolved.foldCompletedTurns && turn.closed && turn.session !== true && turn.preamble !== true

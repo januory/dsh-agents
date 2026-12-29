@@ -267,6 +267,41 @@ rl.on('line', line => {
         }, 20)
         return
       }
+      if (text === 'AUDIO_MEDIA') {
+        const suffix = randomUUID().slice(0, 6)
+        const stamp = now()
+        const wav = Buffer.alloc(120)
+        wav.write('RIFF', 0)
+        wav.writeUInt32LE(112, 4)
+        wav.write('WAVE', 8)
+        wav.write('data', 36)
+        wav.writeUInt32LE(76, 40)
+        for (let i = 44; i < wav.length; i += 1) wav[i] = i
+        const b64 = wav.toString('base64')
+        const truncated = `${b64.slice(0, 64)}\n... command output truncated for persistence ...\n${b64.slice(-64)}`
+        const dir = join(codexHome, 'sessions', '2025', '01')
+        const file = join(dir, `rollout-2025-01-01T00-00-00-${thread.id}.jsonl`)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(file, `${JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call_output', id: `ctco-${suffix}`, output: [{ type: 'input_audio', audio_url: `data:audio/wav;base64,${b64}` }] } })}\n`)
+        thread.path = file
+        thread.turns = [{
+          id: `audio-${suffix}`,
+          status: 'completed',
+          startedAt: stamp,
+          completedAt: stamp,
+          items: [
+            { type: 'userMessage', id: `audio-u-${suffix}`, content: params.input },
+            { type: 'commandExecution', id: `audio-cmd-${suffix}`, command: 'ffmpeg -i in.wav out.wav && openssl base64 -A -in out.wav', cwd: thread.cwd, status: 'completed', aggregatedOutput: truncated, exitCode: 0, durationMs: 10, startedAtMs: Date.now(), completedAtMs: Date.now() },
+          ],
+        }]
+        const turnId = `turn-${randomUUID().slice(0, 8)}`
+        reply(id, { turn: { id: turnId, status: 'inProgress' } })
+        setTimeout(() => {
+          notify('turn/started', { threadId: thread.id, turn: { id: turnId, status: 'inProgress' } })
+          notify('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+        }, 20)
+        return
+      }
       if (text === 'OLD_TASK') {
         const stamp = now()
         const startedAtMs = Date.now() - 1000
@@ -616,11 +651,21 @@ rl.on('line', line => {
     case 'thread/unsubscribe':
       reply(id, {})
       return
-    case 'thread/read':
-      reply(id, { thread: threads.get(params.threadId) })
+    case 'thread/read': {
+      const thread = threads.get(params.threadId)
+      if (thread === undefined) {
+        out({ id, error: { code: -32600, message: `thread not loaded: ${params.threadId}` } })
+        return
+      }
+      reply(id, { thread })
       return
+    }
     case 'thread/turns/list': {
       const thread = threads.get(params.threadId)
+      if (thread === undefined) {
+        out({ id, error: { code: -32600, message: `thread not loaded: ${params.threadId}` } })
+        return
+      }
       let rows
       if (thread?.liveTurn) {
         const live = thread.liveTurn
@@ -636,6 +681,10 @@ rl.on('line', line => {
     }
     case 'thread/items/list': {
       const thread = threads.get(params.threadId)
+      if (thread === undefined) {
+        out({ id, error: { code: -32600, message: `thread not loaded: ${params.threadId}` } })
+        return
+      }
       let rows
       if (thread?.liveTurn) {
         const live = thread.liveTurn

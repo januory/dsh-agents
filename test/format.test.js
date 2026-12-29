@@ -139,6 +139,153 @@ test('user prompt images are stored as attachments for display', () => {
   }
 })
 
+test('codex tool outputs and user messages extract audio and video media', () => {
+  const previous = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'dsh-agents-format-media-'))
+  process.env.DSH_HOME = home
+  try {
+    const wav = Buffer.from('RIFFwav')
+    const dataUrl = `data:audio/wav;base64,${wav.toString('base64')}`
+    const output = codexItemToEvent({
+      type: 'functionCallOutput',
+      id: 'f1',
+      name: 'exec',
+      output: [
+        { type: 'input_text', text: 'Script completed' },
+        { type: 'input_audio', audio_url: dataUrl },
+      ],
+    }, 1, true)
+    assert.equal(output.output, 'Script completed')
+    assert.equal(output.media.length, 1)
+    assert.equal(output.media[0].mediaType, 'audio/wav')
+    assert.deepEqual(readUpload(output.media[0].id).bytes, wav)
+    const again = codexItemToEvent({
+      type: 'functionCallOutput',
+      id: 'f1b',
+      name: 'exec',
+      output: [
+        { type: 'input_text', text: 'Script completed' },
+        { type: 'input_audio', audio_url: dataUrl },
+      ],
+    }, 1, true)
+    assert.equal(again.media[0].id, output.media[0].id)
+
+    const riff = Buffer.alloc(44)
+    riff.write('RIFF', 0)
+    riff.writeUInt32LE(36, 4)
+    riff.write('WAVE', 8)
+    riff.write('data', 36)
+    riff.writeUInt32LE(0, 40)
+    const riffBase64 = riff.toString('base64')
+    const commandAudio = codexItemToEvent({
+      type: 'commandExecution',
+      id: 'c1',
+      command: 'ffmpeg -i in.wav out.wav && openssl base64 -A -in out.wav',
+      status: 'completed',
+      aggregatedOutput: riffBase64,
+    }, 1, true)
+    assert.equal(commandAudio.output, '')
+    assert.equal(commandAudio.media.length, 1)
+    assert.equal(commandAudio.media[0].mediaType, 'audio/wav')
+    assert.deepEqual(readUpload(commandAudio.media[0].id).bytes, riff)
+    const truncatedAudio = codexItemToEvent({
+      type: 'commandExecution',
+      id: 'c2',
+      command: 'openssl base64 -A -in out.wav',
+      status: 'completed',
+      aggregatedOutput: `${riffBase64.slice(0, 24)}\n... command output truncated for persistence ...\n${riffBase64.slice(-24)}`,
+    }, 2, true)
+    assert.equal(truncatedAudio.output, '')
+    assert.equal(truncatedAudio.media[0].mediaType, 'audio/wav')
+    const textBase64 = Buffer.from('plain output').toString('base64')
+    const plainBase64 = codexItemToEvent({
+      type: 'commandExecution',
+      id: 'c3',
+      command: 'base64 file',
+      status: 'completed',
+      aggregatedOutput: textBase64,
+    }, 3, true)
+    assert.equal(plainBase64.output, textBase64)
+    assert.equal(plainBase64.media, undefined)
+
+    const png = solidPng(1, 1, [0, 255, 0])
+    const dynamic = codexItemToEvent({
+      type: 'dynamicToolCall',
+      id: 'd1',
+      tool: 'preview',
+      contentItems: [
+        { type: 'inputText', text: 'ready' },
+        { type: 'inputImage', imageUrl: `data:image/png;base64,${png.toString('base64')}` },
+        { type: 'inputAudio', audioUrl: dataUrl },
+      ],
+    }, 2, true)
+    assert.equal(dynamic.output, 'ready')
+    assert.equal(dynamic.images.length, 1)
+    assert.equal(dynamic.media.length, 1)
+    assert.deepEqual(readUpload(dynamic.images[0].id).bytes, png)
+
+    const mcp = codexItemToEvent({
+      type: 'mcpToolCall',
+      id: 'm1',
+      server: 'sound',
+      tool: 'render',
+      result: { content: [{ type: 'text', text: 'done' }, { type: 'audio', data: wav.toString('base64'), mimeType: 'audio/wav' }] },
+    }, 3, true)
+    assert.equal(mcp.output, 'done')
+    assert.equal(mcp.media.length, 1)
+
+    const file = join(home, 'listen.wav')
+    writeFileSync(file, wav)
+    const user = codexItemToEvent({
+      type: 'userMessage',
+      id: 'u1',
+      content: [{ type: 'text', text: 'listen' }, { type: 'localAudio', path: file }, { type: 'audio', audio_url: dataUrl }],
+    }, 4, true)
+    assert.equal(user.media.length, 2)
+    assert.equal(user.mediaCount, undefined)
+    assert.deepEqual(readUpload(user.media[0].id).bytes, wav)
+    const missing = codexItemToEvent({
+      type: 'userMessage',
+      id: 'u2',
+      content: [{ type: 'localAudio', path: join(home, 'missing.wav') }],
+    }, 5, true)
+    assert.equal(missing.mediaCount, 1)
+    assert.equal(missing.media, undefined)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('claude audio and video blocks are stored for playback', () => {
+  const previous = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'dsh-agents-format-claude-media-'))
+  process.env.DSH_HOME = home
+  try {
+    const wav = Buffer.from('RIFFwav')
+    const data = wav.toString('base64')
+    const events = content(parseClaudeRecords([
+      { type: 'user', uuid: 'u1', timestamp: iso(1000), message: { role: 'user', content: [{ type: 'text', text: 'listen' }, { type: 'audio', source: { type: 'base64', media_type: 'audio/wav', data } }] } },
+      { type: 'assistant', uuid: 'a1', timestamp: iso(1100), message: { content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] } },
+      { type: 'user', uuid: 'u2', timestamp: iso(1200), message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'video', source: { type: 'base64', media_type: 'video/mp4', data: Buffer.from('mp4').toString('base64') } }] }] } },
+      { type: 'assistant', uuid: 'a2', timestamp: iso(1300), message: { content: [{ type: 'text', text: 'ok' }] } },
+    ]))
+    const user = events.find(event => event.id === 'u1')
+    assert.equal(user.media.length, 1)
+    assert.equal(user.media[0].mediaType, 'audio/wav')
+    assert.deepEqual(readUpload(user.media[0].id).bytes, wav)
+    const tool = events.find(event => event.id === 't1')
+    assert.equal(tool.media.length, 1)
+    assert.equal(tool.media[0].mediaType, 'video/mp4')
+    assert.equal(tool.output, '[video]')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('claude hook attachments surface notices and injected context once', () => {
   const events = content(parseClaudeRecords([
     { type: 'attachment', uuid: 'raw', timestamp: iso(900), attachment: { type: 'hook_success', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', content: '{}' } },

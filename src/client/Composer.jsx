@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  IconChevronDownOutlineRegular, IconCloseFillRegular, IconDataOutlineRegular, IconPlusOutlineMedium, IconRefreshOutlineRegular, IconThinkOutlineMedium, ImageLightbox, Menu,
+  IconChevronDownOutlineRegular, IconCloseFillRegular, IconDataOutlineRegular, IconPlusOutlineMedium, IconRefreshOutlineRegular, IconThinkOutlineMedium, Menu,
   PermissionIconAutoReviewMedium, PermissionIconFullAccessMedium, PermissionIconReadOnlyMedium, PermissionIconWorkspaceWriteMedium,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -10,6 +10,7 @@ import { holdAttachments, readDraft, takeAttachments, writeDraft } from './draft
 import { effortLabel, goalStatusLabel, modeDesc, modeLabel } from './labels.js'
 import { applyToken, commandRows, detectSlash, filterRows, goalClaim, goalPrefix, goalWire, hitKey, rpcCommand } from './commands.js'
 import { CommandPalette } from './CommandPalette.jsx'
+import { ImageViewer } from './ImageViewer.jsx'
 import { ComposerStats } from './ComposerStats.jsx'
 import { GoalBar } from './GoalBar.jsx'
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, uploadImage } from './uploads.js'
@@ -820,7 +821,7 @@ export function Composer({ t, name, provider, session, isNew, hero, busy, sendin
           : <ComposerStats usage={usage} t={t} />}
       </div>
       {preview !== null && (
-        <ImageLightbox
+        <ImageViewer
           src={preview.url}
           alt={preview.file.name || t('image.original')}
           labels={{ dialog: t('image.preview'), close: t('image.closePreview') }}

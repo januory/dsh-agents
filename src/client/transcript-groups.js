@@ -174,6 +174,7 @@ function visibleEvent(event) {
   switch (event.type) {
     case 'user': return typeof event.text === 'string' && event.text.trim() !== ''
       || (event.images?.length ?? 0) > 0 || (event.imageCount ?? 0) > 0
+      || (event.media?.length ?? 0) > 0 || (event.mediaCount ?? 0) > 0
     case 'assistant':
     case 'thinking':
     case 'notice':

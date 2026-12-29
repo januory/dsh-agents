@@ -385,6 +385,7 @@ export function ConversationPage(props) {
                           older={{ hasMore: transcript.hasEarlier, partial: transcript.historyPartial, loading: transcript.olderLoading, processing: historyProcessing, inputHeld: historyInputHeld, error: transcript.olderError }}
                           onLoadOlder={requestEarlier}
                           historyRef={historyRef}
+                          cwd={rootRow?.cwd ?? transcript.cwd ?? session?.cwd}
                         />
                       )}
                   {!isChild && transcript.turn !== null && transcript.turn.status !== 'done' && !turnErrorRendered && (

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCodexProvider } from '../src/providers/codex.js'
+import { readUpload } from '../src/uploads.js'
 import { TurnManager } from '../src/turns.js'
 import { waitForChildrenExit } from './process-exit.mjs'
 
@@ -94,6 +95,42 @@ test('codex transcript pages from the tail, loads earlier turns, and refreshes i
       ['user', 'APPEND_TURN'],
       ['assistant', 'appended answer'],
     ])
+  } finally {
+    await s.cleanup()
+  }
+})
+
+test('codex recovers truncated command audio from the rollout file', async () => {
+  const s = setup()
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = join(s.dir, 'dsh')
+  try {
+    const { turnId } = await s.turns.start(s.provider, { cwd: s.dir, text: 'AUDIO_MEDIA' })
+    const done = await waitStatus(s.turns, turnId, ['done'])
+    const transcript = await s.provider.readTranscript(done.sessionId)
+    const event = transcript.events.find(entry => entry.type === 'tool' && entry.media?.length > 0)
+    assert.ok(event)
+    assert.equal(event.output, '')
+    assert.equal(event.media.length, 1)
+    assert.equal(event.media[0].mediaType, 'audio/wav')
+    const bytes = readUpload(event.media[0].id).bytes
+    assert.equal(bytes.length, 120)
+    assert.equal(bytes.subarray(0, 4).toString(), 'RIFF')
+    assert.equal(bytes.subarray(8, 12).toString(), 'WAVE')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await s.cleanup()
+  }
+})
+
+test('a missing codex thread reads as not found', async () => {
+  const s = setup()
+  const missing = '01a2be5a-133d-77b2-b028-0cc23fc8d097'
+  try {
+    await assert.rejects(() => s.provider.readTranscript(missing), /codex: session .* not found/)
+    await assert.rejects(() => s.provider.readTranscript(missing, { before: { offset: '', aligned: true, token: 'next', base: 0 } }), /codex: session .* not found/)
+    await assert.rejects(() => s.provider.tasks(missing), /codex: session .* not found/)
   } finally {
     await s.cleanup()
   }

@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
 import { capture, expandHome, resolveCommand, versionOf } from './cli.js'
 import { tailText } from './files.js'
 import { JsonRpcClient } from './jsonrpc.js'
-import { codexItemToEvent, codexThreadSummary, codexTurnToEvents, mergeCodexTasks, tasksFromCodexItems } from './codex-format.js'
+import { codexItemToEvent, codexThreadSummary, codexTurnToEvents, mergeCodexTasks, parseBase64Media, tasksFromCodexItems } from './codex-format.js'
 import { messageOf } from '../remote.js'
 import { readUpload } from '../uploads.js'
 
@@ -47,8 +48,41 @@ const TASK_ITEM_TYPES = new Set(['commandExecution', 'collabAgentToolCall', 'sub
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer']
 const ALL_SOURCE_KINDS = [...SOURCE_KINDS, 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown']
 
+const AUDIO_PREFIX = 64
+const AUDIO_CACHE_LIMIT = 8
+
 function hasReasoningText(parts) {
   return Array.isArray(parts) && parts.some(part => typeof part === 'string' && part.trim() !== '')
+}
+
+function needsAudioRecovery(turns) {
+  for (const turn of turns) {
+    for (const item of turn?.items ?? []) {
+      if (item?.type === 'commandExecution' && parseBase64Media(item.aggregatedOutput) !== undefined) return true
+    }
+  }
+  return false
+}
+
+function recoverAudioTurns(turns, index) {
+  if (index.size === 0) return turns
+  return turns.map(turn => {
+    const items = turn?.items
+    if (!Array.isArray(items)) return turn
+    let changed = false
+    const next = items.map(item => {
+      if (item?.type !== 'commandExecution' || typeof item.aggregatedOutput !== 'string') return item
+      const parsed = parseBase64Media(item.aggregatedOutput)
+      if (parsed === undefined || parsed.head.length < AUDIO_PREFIX) return item
+      const candidates = index.get(parsed.head.slice(0, AUDIO_PREFIX))
+      if (candidates === undefined) return item
+      const full = candidates.find(candidate => candidate.startsWith(parsed.head) && (parsed.tail === undefined || candidate.endsWith(parsed.tail)))
+      if (full === undefined || full === item.aggregatedOutput) return item
+      changed = true
+      return { ...item, aggregatedOutput: full }
+    })
+    return changed ? { ...turn, items: next } : turn
+  })
 }
 
 function fileChangeUpdate(previous, params, ts) {
@@ -189,6 +223,56 @@ export function createCodexProvider(config) {
       if (entry.isFile() && entry.name.endsWith(`-${id}.jsonl`)) return join(entry.parentPath ?? entry.path, entry.name)
     }
     return undefined
+  }
+
+  const audioIndexes = new Map()
+
+  function audioIndexFor(file) {
+    let info
+    try { info = statSync(file) } catch { return Promise.resolve(new Map()) }
+    const cached = audioIndexes.get(file)
+    if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.loading
+    const loading = (async () => {
+      const index = new Map()
+      try {
+        const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
+        for await (const line of lines) {
+          if (!line.includes('input_audio') && !line.includes('inputAudio')) continue
+          let record
+          try { record = JSON.parse(line) } catch { continue }
+          const output = record?.type === 'response_item' ? record.payload?.output : undefined
+          if (!Array.isArray(output)) continue
+          for (const part of output) {
+            if (part === null || typeof part !== 'object') continue
+            const type = String(part.type ?? '').toLowerCase()
+            if (type !== 'input_audio' && type !== 'audio' && type !== 'inputaudio') continue
+            const url = part.audio_url ?? part.audioUrl ?? part.url
+            if (typeof url !== 'string') continue
+            const comma = url.indexOf(',')
+            const b64 = url.startsWith('data:') && comma !== -1 ? url.slice(comma + 1) : url
+            if (b64.length < AUDIO_PREFIX) continue
+            const key = b64.slice(0, AUDIO_PREFIX)
+            const list = index.get(key)
+            if (list === undefined) index.set(key, [b64])
+            else if (!list.includes(b64)) list.push(b64)
+          }
+        }
+      } catch {}
+      return index
+    })()
+    if (audioIndexes.size >= AUDIO_CACHE_LIMIT) {
+      const oldest = audioIndexes.keys().next().value
+      if (oldest !== undefined) audioIndexes.delete(oldest)
+    }
+    audioIndexes.set(file, { mtimeMs: info.mtimeMs, size: info.size, loading })
+    return loading
+  }
+
+  async function withRolloutAudio(threadId, turns, knownPath) {
+    if (!needsAudioRecovery(turns)) return turns
+    const file = rolloutFile(threadId, knownPath)
+    if (file === undefined) return turns
+    return recoverAudioTurns(turns, await audioIndexFor(file))
   }
 
   // Reopened threads have no live token report; the rollout's last token_count carries the same buckets.
@@ -534,6 +618,20 @@ export function createCodexProvider(config) {
     return threads
   }
 
+  function threadError(error, threadId) {
+    if (/thread not loaded|no rollout found for thread id/i.test(messageOf(error))) return new Error(`codex: session ${threadId} not found`)
+    return error
+  }
+
+  async function readThread(rpc, threadId, extra = {}) {
+    try {
+      const { thread } = await rpc.request('thread/read', { threadId, ...extra })
+      return thread
+    } catch (error) {
+      throw threadError(error, threadId)
+    }
+  }
+
   async function readTurnsPage(rpc, threadId, cursor, limit = TURNS_PAGE) {
     try {
       const response = await rpc.request('thread/turns/list', {
@@ -545,8 +643,8 @@ export function createCodexProvider(config) {
       })
       return { turns: response.data ?? [], nextCursor: response.nextCursor ?? null }
     } catch (error) {
-      if (!/not supported|unknown method|-32601/i.test(messageOf(error))) throw error
-      return null
+      if (/not supported|unknown method|-32601/i.test(messageOf(error))) return null
+      throw threadError(error, threadId)
     }
   }
 
@@ -563,7 +661,7 @@ export function createCodexProvider(config) {
   async function loadTailPage(rpc, threadId, base) {
     const response = await readTurnsPage(rpc, threadId)
     if (response === null) {
-      const { thread } = await rpc.request('thread/read', { threadId, includeTurns: true })
+      const thread = await readThread(rpc, threadId, { includeTurns: true })
       return { turns: thread.turns ?? [], cursor: null, hasEarlier: false }
     }
     return {
@@ -581,8 +679,9 @@ export function createCodexProvider(config) {
     const base = Number.isFinite(before?.base) ? before.base : 0
     const turns = [...response.turns].reverse()
     rememberTurnItems(threadId, turns)
+    const mapped = await withRolloutAudio(threadId, turns)
     return {
-      events: turns.flatMap(turn => codexTurnToEvents(turn, base)),
+      events: mapped.flatMap(turn => codexTurnToEvents(turn, base)),
       cursor: cursorOf(response, base),
       hasEarlier: response.nextCursor !== null,
     }
@@ -619,8 +718,9 @@ export function createCodexProvider(config) {
     const live = liveThreads.get(threadId)
     const merged = live === undefined ? turns : mergeLiveTurns(turns, live)
     rememberTurnItems(threadId, merged)
+    const mapped = await withRolloutAudio(threadId, merged)
     return {
-      events: merged.flatMap(turn => codexTurnToEvents(turn, base)),
+      events: mapped.flatMap(turn => codexTurnToEvents(turn, base)),
       cursor,
       hasEarlier,
     }
@@ -797,15 +897,16 @@ export function createCodexProvider(config) {
   }
 
   async function loadThread(rpc, id, options = {}) {
-    const { thread } = await rpc.request('thread/read', { threadId: id })
+    const thread = await readThread(rpc, id)
     if (options.watchLive === true && thread?.status?.type === 'active') await watchThread(rpc, id)
     const base = (thread.createdAt ?? 0) * 1000
     const tail = await loadTailPage(rpc, id, base)
     const live = liveThreads.get(id)
     const turns = live === undefined ? tail.turns : mergeLiveTurns(tail.turns, live)
+    const mapped = await withRolloutAudio(id, turns, thread.path)
     const events = []
     const entries = []
-    for (const turn of turns) {
+    for (const turn of mapped) {
       entries.push(...(turn.items ?? []))
       events.push(...codexTurnToEvents(turn, base))
     }
@@ -819,7 +920,11 @@ export function createCodexProvider(config) {
   async function ensureLoaded(rpc, threadId) {
     if (ownThreads.has(threadId)) return
     // No overrides: a command must not change the thread's model or approval policy.
-    await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
+    try {
+      await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
+    } catch (error) {
+      throw threadError(error, threadId)
+    }
     ownThreads.add(threadId)
   }
 
@@ -998,7 +1103,11 @@ export function createCodexProvider(config) {
   async function commandTurn(threadId, sink, start, options = {}) {
     const rpc = await ensure()
     // Turns unsubscribe on finish; compact/goal turns do not re-subscribe by themselves.
-    await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
+    try {
+      await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
+    } catch (error) {
+      throw threadError(error, threadId)
+    }
     ownThreads.add(threadId)
     sink.setSession(threadId)
     const turnKey = randomUUID().slice(0, 8)
@@ -1202,7 +1311,7 @@ export function createCodexProvider(config) {
       const rpc = await ensure()
       const recent = await readTurnsPage(rpc, id, undefined, TASK_TURNS)
       if (recent === null) {
-        const { thread } = await rpc.request('thread/read', { threadId: id, includeTurns: true })
+        const thread = await readThread(rpc, id, { includeTurns: true })
         const items = (thread.turns ?? []).flatMap(turn => turn.items ?? [])
         recordEvidence(items)
         const tasks = mergeCodexTasks(threadTasks.get(id) ?? [], tasksFromCodexItems(items))
@@ -1234,7 +1343,12 @@ export function createCodexProvider(config) {
       const perTurn = turnParams(request.options)
       let thread
       if (request.sessionId !== undefined) {
-        const response = await rpc.request('thread/resume', { threadId: request.sessionId, excludeTurns: true, ...overrides }, { timeoutMs: 60_000 })
+        let response
+        try {
+          response = await rpc.request('thread/resume', { threadId: request.sessionId, excludeTurns: true, ...overrides }, { timeoutMs: 60_000 })
+        } catch (error) {
+          throw threadError(error, request.sessionId)
+        }
         thread = response.thread
       } else {
         const response = await rpc.request('thread/start', { cwd: request.cwd, ...overrides }, { timeoutMs: 60_000 })

@@ -196,6 +196,7 @@ export function SubagentChat({ provider, rootId, childId, entry, mode, loadTrans
                   policy={policy}
                   older={{ hasMore: state.hasEarlier, partial: state.historyPartial, loading: state.olderLoading, error: state.olderError }}
                   onLoadOlder={loadEarlier}
+                  cwd={state.session?.cwd}
                 />
               )}
         </div>

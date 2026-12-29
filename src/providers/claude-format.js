@@ -1,4 +1,4 @@
-import { saveUpload } from '../uploads.js'
+import { saveDataUrl } from '../uploads.js'
 
 const MAX_OUTPUT = 64 * 1024
 const MAX_STRUCTURED = 32 * 1024
@@ -47,25 +47,39 @@ export function resultText(content) {
   if (!Array.isArray(content)) return content === undefined || content === null ? '' : JSON.stringify(content)
   return content.map(block => {
     if (block.type === 'text') return block.text ?? ''
-    if (block.type === 'image') return '[image]'
+    if (block.type === 'image' || block.type === 'audio' || block.type === 'video') return `[${block.type}]`
     return `[${block.type ?? 'block'}]`
   }).join('\n')
 }
 
-// Base64 image blocks (pasted prompts, or tool results like Read on an image)
-// are stored so the transcript can offer a clickable preview.
-function base64Images(content) {
+// Base64 media blocks (pasted prompts, or tool results like Read on an image)
+// are stored so the transcript can offer a playable preview.
+function base64Attachments(content) {
   const images = []
-  let invalid = 0
-  if (!Array.isArray(content)) return { images, invalid }
+  const media = []
+  let invalidImages = 0
+  let invalidMedia = 0
+  if (!Array.isArray(content)) return { images, media, invalidImages, invalidMedia }
   for (const block of content) {
-    if (block.type !== 'image') continue
+    const kind = block?.type
+    if (kind !== 'image' && kind !== 'audio' && kind !== 'video') continue
     const source = block.source ?? {}
-    if (source.type !== 'base64' || typeof source.data !== 'string') { invalid++; continue }
-    const mediaType = source.media_type ?? 'image/png'
-    try { images.push({ id: saveUpload(mediaType, Buffer.from(source.data, 'base64')), mediaType }) } catch { invalid++ }
+    if (source.type !== 'base64' || typeof source.data !== 'string') {
+      if (kind === 'image') invalidImages += 1
+      else invalidMedia += 1
+      continue
+    }
+    const mediaType = source.media_type ?? source.mediaType ?? (kind === 'image' ? 'image/png' : kind === 'audio' ? 'audio/wav' : 'video/mp4')
+    const stored = saveDataUrl(`data:${mediaType};base64,${source.data}`)
+    if (stored === undefined) {
+      if (kind === 'image') invalidImages += 1
+      else invalidMedia += 1
+      continue
+    }
+    if (kind === 'image') images.push(stored)
+    else media.push(stored)
   }
-  return { images, invalid }
+  return { images, media, invalidImages, invalidMedia }
 }
 
 const MUTATION_TOOLS = new Set(['write', 'edit', 'multiedit', 'notebookedit'])
@@ -216,8 +230,16 @@ class MutationJsonScanner {
 }
 
 export function toolImagesOf(content) {
-  const { images } = base64Images(content)
+  const { images } = base64Attachments(content)
   return images.length > 0 ? images : undefined
+}
+
+function toolMediaOf(content) {
+  const { images, media } = base64Attachments(content)
+  return {
+    ...(images.length > 0 ? { images } : {}),
+    ...(media.length > 0 ? { media } : {}),
+  }
 }
 
 function structuredOf(value) {
@@ -257,8 +279,8 @@ export function isClaudePrompt(record, includeSidechain = false) {
   if (typeof content !== 'string' && !Array.isArray(content)) return false
   const text = typeof content === 'string' ? content : userTextOf(record.message)
   if (isCommandPlumbing(text)) return false
-  const imageCount = Array.isArray(content) ? content.filter(block => block.type === 'image').length : 0
-  return taskNotificationOf(text) === undefined && (text.trim() !== '' || imageCount > 0)
+  const mediaCount = Array.isArray(content) ? content.filter(block => block.type === 'image' || block.type === 'audio' || block.type === 'video').length : 0
+  return taskNotificationOf(text) === undefined && (text.trim() !== '' || mediaCount > 0)
 }
 
 // Native archive semantics treat a human prompt sent after the archive mark as
@@ -273,8 +295,8 @@ function promptTimeOf(record, includeSidechain = false) {
     if (record.attachment.origin !== undefined && record.attachment.origin?.kind !== 'human') return undefined
     const prompt = record.attachment.prompt
     const text = typeof prompt === 'string' ? prompt : Array.isArray(prompt) ? prompt.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') : ''
-    const hasImage = Array.isArray(prompt) && prompt.some(block => block.type === 'image' || block.type === 'document')
-    if (text.trim() === '' && !hasImage) return undefined
+    const hasMedia = Array.isArray(prompt) && prompt.some(block => block.type === 'image' || block.type === 'document' || block.type === 'audio' || block.type === 'video')
+    if (text.trim() === '' && !hasMedia) return undefined
   } else return undefined
   if (typeof record.timestamp !== 'string') return undefined
   const time = Date.parse(record.timestamp)
@@ -362,7 +384,7 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
         // Slash-command plumbing records; the compact boundary row carries the visible outcome.
         if (isCommandPlumbing(text)) continue
         if (isClaudePrompt(record, includeSidechain)) {
-          const { images, invalid } = base64Images(content)
+          const { images, media, invalidImages, invalidMedia } = base64Attachments(content)
           openTurn(time, record.uuid)
           put({
             id: record.uuid,
@@ -370,7 +392,9 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
             ts: time,
             text,
             ...(images.length > 0 ? { images } : {}),
-            ...(invalid > 0 ? { imageCount: invalid } : {}),
+            ...(invalidImages > 0 ? { imageCount: invalidImages } : {}),
+            ...(media.length > 0 ? { media } : {}),
+            ...(invalidMedia > 0 ? { mediaCount: invalidMedia } : {}),
           })
         }
       }
@@ -378,7 +402,6 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
         for (const block of content) {
           if (block.type !== 'tool_result') continue
           markContent(time)
-          const images = toolImagesOf(block.content)
           put({
             id: block.tool_use_id,
             type: 'tool',
@@ -387,7 +410,7 @@ export function parseClaudeRecords(records, { partialStart, partialEnd = false, 
             isError: block.is_error === true,
             status: block.is_error === true ? 'error' : 'done',
             structured: structuredOf(record.toolUseResult),
-            ...(images ? { images } : {}),
+            ...toolMediaOf(block.content),
           })
         }
       }
@@ -942,7 +965,6 @@ export class ClaudeLive {
     if (!Array.isArray(content)) return
     for (const block of content) {
       if (block.type !== 'tool_result') continue
-      const images = toolImagesOf(block.content)
       this.#emit({
         id: block.tool_use_id,
         type: 'tool',
@@ -951,7 +973,7 @@ export class ClaudeLive {
         isError: block.is_error === true,
         status: block.is_error === true ? 'error' : 'done',
         structured: structuredOf(frame.tool_use_result),
-        ...(images ? { images } : {}),
+        ...toolMediaOf(block.content),
       })
     }
   }
