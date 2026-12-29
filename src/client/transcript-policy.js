@@ -2,6 +2,7 @@ export const TRANSCRIPT_VIEW_MODES = ['compact', 'standard', 'detailed', 'verbos
 export const COLLAPSE_TIMINGS = ['completion', 'next-input']
 export const FOLDED_REPLIES = ['all', 'final']
 export const DEFAULT_TRANSCRIPT_VIEW_MODE = 'detailed'
+export const DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE = 'standard'
 export const DEFAULT_COLLAPSE_TIMING = 'completion'
 export const DEFAULT_FOLDED_REPLIES = 'all'
 

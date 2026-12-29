@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildTranscript, processTitle, summarizeGroup, thinkingTitle, toolCategory } from '../src/client/transcript-groups.js'
-import { presentationPolicyFor, resolveTranscriptPolicy } from '../src/client/transcript-policy.js'
+import { DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE, presentationPolicyFor, resolveTranscriptPolicy } from '../src/client/transcript-policy.js'
 import { EN, ZH } from '../src/client/locales.js'
 
 const translator = dictionary => (key, params = {}) => {
@@ -310,6 +310,8 @@ test('group titles use the latest translations', () => {
 })
 
 test('transcript view preferences resolve like dsh Chat settings', () => {
+  assert.equal(DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE, 'standard')
+  assert.equal(resolveTranscriptPolicy(undefined, DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE).stepGrouping, 'collapsed')
   assert.equal(resolveTranscriptPolicy(undefined, 'detailed').mode, 'detailed')
   assert.equal(resolveTranscriptPolicy({ transcriptView: 'normal' }).mode, 'detailed')
   assert.equal(resolveTranscriptPolicy({ transcriptView: 'expanded' }).mode, 'detailed')

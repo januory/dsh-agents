@@ -1,14 +1,13 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { DEFAULT_TRANSCRIPT_VIEW_MODE, presentationPolicyFor, resolveTranscriptPolicy } from './transcript-policy.js'
-
-const DEFAULT_DESKTOP_MODE = 'standard'
+import { DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE, presentationPolicyFor, resolveTranscriptPolicy } from './transcript-policy.js'
 
 /**
- * Live copy of dsh's `ui-chat` work-details preferences. Falls back to the
- * web/desktop defaults until the settings form arrives or when it is absent.
+ * Live copy of dsh's `ui-chat` work-details preferences. Falls back to
+ * standard so running turns fold process groups on every client until the
+ * settings form arrives or when it is absent.
  */
 export class TranscriptPrefs {
-  constructor(defaultMode = 'dshDesktop' in globalThis ? DEFAULT_DESKTOP_MODE : DEFAULT_TRANSCRIPT_VIEW_MODE) {
+  constructor(defaultMode = DEFAULT_AGENT_TRANSCRIPT_VIEW_MODE) {
     this.defaultMode = defaultMode
     this.form = undefined
     this.unsubscribe = undefined
