@@ -211,6 +211,7 @@ export function createCodexProvider(config) {
   const threadEvidence = new Map()
   const processItems = new Map()
   const ownThreads = new Set()
+  const loadedThreads = new Set()
   const liveThreads = new Map()
   const watchedThreads = new Set()
   const watchTimers = new Map()
@@ -302,7 +303,7 @@ export function createCodexProvider(config) {
   // plugin drove that is our own turn, not another process holding the session.
   function summary(thread) {
     const row = codexThreadSummary(thread)
-    return ownThreads.has(thread.id) ? { ...row, live: undefined } : row
+    return loadedThreads.has(thread.id) ? { ...row, live: undefined } : row
   }
 
   function route(threadId) {
@@ -338,7 +339,7 @@ export function createCodexProvider(config) {
   }
 
   async function watchThread(rpc, threadId) {
-    if (watchedThreads.has(threadId) || routers.has(threadId) || ownThreads.has(threadId)) return
+    if (watchedThreads.has(threadId) || routers.has(threadId) || loadedThreads.has(threadId)) return
     watchedThreads.add(threadId)
     cancelWatchTimer(threadId)
     try {
@@ -573,6 +574,8 @@ export function createCodexProvider(config) {
       rpc.onExit(reason => {
         for (const router of routers.values()) router.fail(reason)
         routers.clear()
+        ownThreads.clear()
+        loadedThreads.clear()
         processItems.clear()
         resetLiveThreads()
         if (client === rpc) client = undefined
@@ -618,8 +621,12 @@ export function createCodexProvider(config) {
     return threads
   }
 
+  function threadUnloaded(error) {
+    return /thread not loaded|thread not found|no rollout found for thread id/i.test(messageOf(error))
+  }
+
   function threadError(error, threadId) {
-    if (/thread not loaded|no rollout found for thread id/i.test(messageOf(error))) return new Error(`codex: session ${threadId} not found`)
+    if (threadUnloaded(error)) return new Error(`codex: session ${threadId} not found`)
     return error
   }
 
@@ -918,14 +925,33 @@ export function createCodexProvider(config) {
   }
 
   async function ensureLoaded(rpc, threadId) {
-    if (ownThreads.has(threadId)) return
+    if (loadedThreads.has(threadId)) return
     // No overrides: a command must not change the thread's model or approval policy.
     try {
       await rpc.request('thread/resume', { threadId, excludeTurns: true }, { timeoutMs: 60_000 })
     } catch (error) {
       throw threadError(error, threadId)
     }
+    loadedThreads.add(threadId)
     ownThreads.add(threadId)
+  }
+
+  async function withLoadedThread(rpc, threadId, run) {
+    await ensureLoaded(rpc, threadId)
+    try {
+      return await run()
+    } catch (error) {
+      if (!threadUnloaded(error)) throw error
+      loadedThreads.delete(threadId)
+      await ensureLoaded(rpc, threadId)
+      return run()
+    }
+  }
+
+  function releaseThread(rpc, threadId) {
+    void rpc.request('thread/unsubscribe', { threadId }).catch(() => {}).finally(() => {
+      if (!routers.has(threadId)) loadedThreads.delete(threadId)
+    })
   }
 
   function normalizeCodexMcpServer(row) {
@@ -941,15 +967,16 @@ export function createCodexProvider(config) {
   }
 
   async function mcpServersFor(rpc, sessionId) {
-    await ensureLoaded(rpc, sessionId)
-    const rows = []
-    let cursor
-    do {
-      const page = await rpc.request('mcpServerStatus/list', { threadId: sessionId, detail: 'full', ...(cursor !== undefined ? { cursor } : {}) })
-      rows.push(...(Array.isArray(page?.data) ? page.data : []))
-      cursor = page?.nextCursor ?? undefined
-    } while (cursor !== undefined)
-    return rows.map(normalizeCodexMcpServer)
+    return withLoadedThread(rpc, sessionId, async () => {
+      const rows = []
+      let cursor
+      do {
+        const page = await rpc.request('mcpServerStatus/list', { threadId: sessionId, detail: 'full', ...(cursor !== undefined ? { cursor } : {}) })
+        rows.push(...(Array.isArray(page?.data) ? page.data : []))
+        cursor = page?.nextCursor ?? undefined
+      } while (cursor !== undefined)
+      return rows.map(normalizeCodexMcpServer)
+    })
   }
 
   function safeRealpath(path) {
@@ -1109,6 +1136,7 @@ export function createCodexProvider(config) {
       throw threadError(error, threadId)
     }
     ownThreads.add(threadId)
+    loadedThreads.add(threadId)
     sink.setSession(threadId)
     const turnKey = randomUUID().slice(0, 8)
     sink.emit({ id: `${turnKey}:meta`, type: 'meta', ts: Date.now() })
@@ -1127,7 +1155,7 @@ export function createCodexProvider(config) {
       turnIds.delete(threadId)
       routers.delete(threadId)
       sink.finish(result)
-      void rpc.request('thread/unsubscribe', { threadId }).catch(() => {})
+      releaseThread(rpc, threadId)
     }
     routers.set(threadId, {
       askApproval: async () => ({ decision: 'cancel' }),
@@ -1356,6 +1384,7 @@ export function createCodexProvider(config) {
       }
       const threadId = thread.id
       ownThreads.add(threadId)
+      loadedThreads.add(threadId)
       sink.setSession(threadId)
       const turnKey = randomUUID().slice(0, 8)
       sink.emit({ id: `${turnKey}:meta`, type: 'meta', ts: Date.now(), model: thread.model ?? undefined, cwd: thread.cwd })
@@ -1418,7 +1447,7 @@ export function createCodexProvider(config) {
         questions.clear()
         routers.delete(threadId)
         sink.finish(result)
-        void rpc.request('thread/unsubscribe', { threadId }).catch(() => {})
+        releaseThread(rpc, threadId)
       }
       const router = {
         askApproval(params, kind) {
@@ -1618,6 +1647,7 @@ export function createCodexProvider(config) {
       const rpc = await ensure()
       await rpc.request('thread/archive', { threadId: sessionId })
       ownThreads.delete(sessionId)
+      loadedThreads.delete(sessionId)
       return { archived: true }
     },
 
@@ -1625,6 +1655,7 @@ export function createCodexProvider(config) {
       const rpc = await ensure()
       await rpc.request('thread/delete', { threadId: sessionId })
       ownThreads.delete(sessionId)
+      loadedThreads.delete(sessionId)
       threadTasks.delete(sessionId)
       threadUsage.delete(sessionId)
       threadEvidence.delete(sessionId)
@@ -1686,14 +1717,12 @@ export function createCodexProvider(config) {
 
     async getGoal(sessionId) {
       const rpc = await ensure()
-      await ensureLoaded(rpc, sessionId)
-      return rpc.request('thread/goal/get', { threadId: sessionId })
+      return withLoadedThread(rpc, sessionId, () => rpc.request('thread/goal/get', { threadId: sessionId }))
     },
 
     async clearGoal(sessionId) {
       const rpc = await ensure()
-      await ensureLoaded(rpc, sessionId)
-      return rpc.request('thread/goal/clear', { threadId: sessionId, origin: 'user' })
+      return withLoadedThread(rpc, sessionId, () => rpc.request('thread/goal/clear', { threadId: sessionId, origin: 'user' }))
     },
 
     async mcpStatus(sessionId) {
@@ -1799,6 +1828,7 @@ export function createCodexProvider(config) {
       if (rpc !== undefined && !rpc.closed) {
         await rpc.request('thread/unsubscribe', { threadId: sessionId }).catch(() => {})
         ownThreads.delete(sessionId)
+        loadedThreads.delete(sessionId)
         // One shared app-server serves every thread; close the process only
         // when no other session still needs it.
         if (routers.size === 0 && turnIds.size === 0) {
@@ -1814,6 +1844,7 @@ export function createCodexProvider(config) {
       for (const router of routers.values()) router.fail('codex: provider unloaded')
       routers.clear()
       ownThreads.clear()
+      loadedThreads.clear()
       resetLiveThreads()
       client?.close()
       client = undefined

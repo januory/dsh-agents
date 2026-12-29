@@ -19,6 +19,7 @@ if (process.argv.includes('--version')) {
 }
 
 const threads = new Map()
+const loaded = new Set()
 const subscribed = new Set()
 let goal = null
 const codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
@@ -188,9 +189,10 @@ rl.on('line', line => {
     }
     case 'thread/start':
     case 'thread/resume': {
-      const thread = threads.get(params.threadId) ?? { id: `fake-${randomUUID().slice(0, 8)}`, createdAt: now(), preview: '', status: { type: 'idle' }, source: 'cli', historyMode: 'native', items: [] }
+      const thread = threads.get(params.threadId) ?? { id: params.threadId ?? `fake-${randomUUID().slice(0, 8)}`, createdAt: now(), preview: '', status: { type: 'idle' }, source: 'cli', historyMode: 'native', items: [] }
       Object.assign(thread, { cwd: params.cwd ?? thread.cwd, model: params.model ?? thread.model ?? 'fake-codex', updatedAt: now() })
       threads.set(thread.id, thread)
+      loaded.add(thread.id)
       reply(id, { thread })
       if (method === 'thread/resume' && thread.liveTurn && !subscribed.has(thread.id)) {
         subscribed.add(thread.id)
@@ -550,6 +552,7 @@ rl.on('line', line => {
     }
     case 'thread/delete': {
       threads.delete(params.threadId)
+      loaded.delete(params.threadId)
       reply(id, {})
       return
     }
@@ -649,6 +652,7 @@ rl.on('line', line => {
       notify('turn/completed', { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } })
       return
     case 'thread/unsubscribe':
+      loaded.delete(params.threadId)
       reply(id, {})
       return
     case 'thread/read': {
@@ -706,6 +710,10 @@ rl.on('line', line => {
       return
     }
     case 'mcpServerStatus/list': {
+      if (typeof params.threadId === 'string' && !loaded.has(params.threadId)) {
+        out({ id, error: { code: -32600, message: `thread not found: ${params.threadId}` } })
+        return
+      }
       const data = [
         { name: 'alpha', runtimeStatus: 'connected', tools: { read_file: { name: 'read_file', annotations: { readOnlyHint: true } }, write_file: { name: 'write_file', annotations: { readOnlyHint: false } } } },
         { name: 'beta', runtimeStatus: 'authenticationRequired', tools: {} },
