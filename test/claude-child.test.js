@@ -87,6 +87,10 @@ test('model catalog marks the CLI default model and launch defaults', async () =
     writeFileSync(join(s.home, 'settings.json'), JSON.stringify({ effortLevel: 'xhigh' }))
     assert.deepEqual(await s.provider.listModels(), [{ id: 'fake-model', label: 'Fake', description: undefined, isDefault: true }])
     assert.deepEqual(await s.provider.launchDefaults(), { model: 'fake-model', permissionMode: 'manual', effort: 'xhigh' })
+    assert.deepEqual(await s.provider.listCommands(), [
+      { name: 'compact', description: 'Free up context by summarizing the conversation', hint: '<instructions>' },
+      { name: 'run', description: 'Launch this project’s app', hint: '' },
+    ])
   } finally {
     await s.cleanup()
   }

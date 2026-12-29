@@ -347,13 +347,17 @@ export function createClaudeProvider(config) {
               description: m.description,
               ...(defaultModel !== undefined && m.value === defaultModel ? { isDefault: true } : {}),
             }))
-          const commands = Array.isArray(response?.commands)
-            ? response.commands.filter(c => typeof c?.name === 'string' && c.name !== '').map(c => ({
-              name: c.name,
-              description: typeof c.description === 'string' ? c.description : '',
-              hint: typeof c.argumentHint === 'string' ? c.argumentHint : '',
-            }))
+          const listed = Array.isArray(response?.commands)
+            ? response.commands.filter(c => typeof c?.name === 'string' && c.name !== '')
             : []
+          const builtinsOnly = listed.some(c => c.builtin === true)
+          const commands = (builtinsOnly ? listed.filter(c => c.builtin === true) : listed).map(c => ({
+            name: c.name,
+            description: typeof c.menuDescription === 'string' && c.menuDescription !== ''
+              ? c.menuDescription
+              : typeof c.description === 'string' ? c.description : '',
+            hint: typeof c.argumentHint === 'string' ? c.argumentHint : '',
+          }))
           const currentMode = response?.current_permission_mode
           const permissionMode = currentMode === 'default' ? 'manual' : (PERMISSION_MODES.includes(currentMode) ? currentMode : undefined)
           const effort = defaultEffort()

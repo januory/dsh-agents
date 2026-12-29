@@ -226,7 +226,7 @@ rl.on('line', line => {
         writeHomeConfig(config)
         recorded = true
       }
-      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'default', resolvedModel: 'fake-model', displayName: 'Default' }, { value: 'fake-model', resolvedModel: 'fake-model', displayName: 'Fake' }], current_permission_mode: 'default', ...(recorded ? { workspace_trust_recorded: true } : {}) } } })
+      out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: { models: [{ value: 'default', resolvedModel: 'fake-model', displayName: 'Default' }, { value: 'fake-model', resolvedModel: 'fake-model', displayName: 'Fake' }], commands: [{ name: 'compact', description: 'Free up context by summarizing the conversation', argumentHint: '<instructions>', builtin: true }, { name: 'run', description: 'Long skill description', menuDescription: 'Launch this project’s app', builtin: true }, { name: 'hyperframes:hyperframes', description: 'Plugin skill', aliases: ['hyperframes'] }, { name: 'hindsight-coding-agent', description: 'User skill (user)', source: 'user', descriptionEnding: ' (user)' }], current_permission_mode: 'default', ...(recorded ? { workspace_trust_recorded: true } : {}) } } })
       out({ type: 'system', subtype: 'init', session_id: sessionId, model, cwd, claude_code_version: '0.0.0-fake', permissionMode: 'default' })
     } else if (req.subtype === 'interrupt') {
       hanging = false
