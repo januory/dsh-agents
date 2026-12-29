@@ -84,7 +84,8 @@ export class TurnManager {
       // merge rather than replace or a reattach loses the earlier fields.
       const previous = turn.items.get(normalized.id)
       turn.items.set(normalized.id, previous === undefined ? normalized : { ...previous, ...normalized })
-      const blocking = e => (e.type === 'approval' || e.type === 'question') && e.status === 'running'
+      // Async questions take a normal message, so they never settle through an in-turn answer.
+      const blocking = e => e.status === 'running' && (e.type === 'approval' || (e.type === 'question' && e.async !== true))
       if (blocking(normalized)) turn.status = 'awaiting'
       else if (turn.status === 'awaiting' && ![...turn.items.values()].some(blocking)) turn.status = 'running'
       return normalized

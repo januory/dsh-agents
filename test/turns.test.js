@@ -193,6 +193,26 @@ test('question events gate the turn and record answers', async () => {
   turns.dispose()
 })
 
+test('async questions do not hold the turn awaiting an answer', async () => {
+  const turns = new TurnManager({ retentionMs: 60_000 })
+  let sink
+  const provider = fakeProvider({
+    async startTurn(request, s) {
+      sink = s
+      s.setSession('s1')
+      return { cancel: () => s.finish({ status: 'cancelled' }), answer: () => {}, answerQuestion: () => {}, dispose: () => {} }
+    },
+  })
+  const { turnId } = await turns.start(provider, { cwd: '/p', text: 'hi' })
+  sink.emit({ id: 'q-async', type: 'question', async: true, questions: [{ key: 'q-async:0', question: 'A?', multiSelect: false, options: [{ label: 'x' }] }], status: 'running' })
+  assert.equal(turns.poll(turnId, 0).status, 'running')
+  sink.emit({ id: 'q-sync', type: 'question', requestId: 'r1', questions: [{ key: 'b', question: 'B?', multiSelect: false, options: [{ label: 'y' }] }], status: 'running' })
+  assert.equal(turns.poll(turnId, 0).status, 'awaiting')
+  turns.answerQuestion(turnId, 'r1', [['y']])
+  assert.equal(turns.poll(turnId, 0).status, 'running')
+  turns.dispose()
+})
+
 test('a live turn survives without a reader; finished turns are reaped', async () => {
   const turns = new TurnManager({ retentionMs: 40 })
   let cancelled = 0
